@@ -122,13 +122,16 @@ class Diarizer:
         else:
             diarization = self.pipeline(audio_dict)
 
-        # Extract segments (pyannote 4.x API uses .tracks attribute)
+        # Extract segments from DiarizeOutput
+        # In pyannote 4.x, DiarizeOutput is a dataclass with speaker_diarization attribute
         segments = []
 
-        # In pyannote 4.x, diarization output has a .tracks attribute
-        for track in diarization.tracks:
-            for segment in track.segments:
-                segments.append((segment.start, segment.end, track.speaker))
+        # Get the actual Annotation object from the DiarizeOutput
+        annotation = diarization.speaker_diarization
+
+        # Iterate using the standard pyannote.core.Annotation API
+        for segment, _, speaker in annotation.itertracks(yield_label=True):
+            segments.append((segment.start, segment.end, speaker))
 
         print(f"Identified {len(set(s[2] for s in segments))} unique speakers in {len(segments)} segments")
 
