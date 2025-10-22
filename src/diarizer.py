@@ -11,10 +11,14 @@ from typing import Optional, Dict, List, Tuple
 
 try:
     from pyannote.audio import Pipeline
+    import torch
+    import torchaudio
     PYANNOTE_AVAILABLE = True
 except ImportError:
     PYANNOTE_AVAILABLE = False
     Pipeline = None
+    torch = None
+    torchaudio = None
 
 
 class Diarizer:
@@ -96,11 +100,20 @@ class Diarizer:
         else:
             print("Number of speakers will be estimated automatically")
 
+        # Load audio as waveform (workaround for AudioDecoder issue)
+        waveform, sample_rate = torchaudio.load(str(audio_path))
+
+        # Prepare audio dict in the format pyannote expects
+        audio_dict = {
+            "waveform": waveform,
+            "sample_rate": sample_rate
+        }
+
         # Run diarization
         if num_speakers:
-            diarization = self.pipeline(str(audio_path), num_speakers=num_speakers)
+            diarization = self.pipeline(audio_dict, num_speakers=num_speakers)
         else:
-            diarization = self.pipeline(str(audio_path))
+            diarization = self.pipeline(audio_dict)
 
         # Extract segments
         segments = []
