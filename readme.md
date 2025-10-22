@@ -1,0 +1,160 @@
+# Notulist
+
+The diligent meeting note taker powered by AI. 
+
+Notulist listens to your meeting, transcribes the meeting, and then summarizes it business-style with focus on decisions and todo's. 
+
+## Hardware
+
+- RØDE NT-USB - Mini Microphone
+- GeForce 3060Ti
+
+## Software
+
+- pyaudio for recording
+- faster-whisper large v3 library
+- pyannote.audio for speaker diarization (optional)
+- Python Markdown for creating compliant markdown files
+
+## External services
+- Claude for summarizing and extracting data from the transcript
+- Hugging Face for speaker diarization models (optional)
+
+### Prompt
+Analyze this meeting transcript and extract:
+
+1. DECISIONS MADE (with who decided, if clear)
+   - Be specific about what was decided
+   - Include any conditions or caveats
+   - Flag decisions that seemed tentative vs. firm
+
+2. ACTION ITEMS
+   - Who is responsible (if mentioned)
+   - What needs to be done
+   - Any mentioned deadlines
+   - Dependencies between tasks
+
+3. OPEN QUESTIONS / UNRESOLVED
+   - Issues raised but not decided
+   - Topics deferred to future meetings
+
+4. KEY CONTEXT (brief)
+   - What problem is being solved
+   - Any important background mentioned
+
+Output in markdown. Be concise but don't lose critical details.
+Avoid generic meeting fluff ("the team discussed..."). 
+If anything is unclear, mark it with 'UNCLEAR' at the start of the sentence for human review. 
+
+## Organisation
+/Notulist
+  /src
+  /audio-files
+  /transcripts
+  /meeting-notes
+
+## Modular commands
+The first phase uses only commands and has no interface. The application has the following commands:
+
+```bash
+# Record audio (saves to audio-files/)
+python src/notulist.py record --device=default
+
+# Transcribe (saves to transcripts/)
+python src/notulist.py transcribe audio-files/meeting_2025-10-16.wav --model=base
+
+# Transcribe with speaker identification (requires HF_AUTH_TOKEN)
+python src/notulist.py transcribe audio-files/meeting_2025-10-16.wav --model=base --enable-diarization --num-speakers=2
+
+# Summarize (saves to meeting-notes/)
+python src/notulist.py summarize transcripts/meeting_2025-10-16.txt --prompt=prompts/default_prompt.txt
+```
+
+### Speaker Identification (Diarization)
+
+Speaker identification helps reduce ambiguity in meeting notes by automatically detecting who said what. When enabled, transcripts will include speaker labels like `SPEAKER_00`, `SPEAKER_01`, etc.
+
+**Requirements:**
+1. Hugging Face authentication token (free)
+2. Accept terms for pyannote models at: https://huggingface.co/pyannote/speaker-diarization-3.1
+3. Set `HF_AUTH_TOKEN` in your `.env` file
+
+**Usage:**
+```bash
+# Auto-detect number of speakers
+python src/notulist.py transcribe audio.wav --enable-diarization
+
+# Specify expected number of speakers (more accurate)
+python src/notulist.py transcribe audio.wav --enable-diarization --num-speakers=3
+```
+
+**Output format:**
+```
+SPEAKER_00: We need to finish this by Friday.
+SPEAKER_01: I'll handle the backend.
+SPEAKER_00: Great, and I'll focus on the frontend.
+```
+
+The summarizer will automatically use speaker labels to track who made decisions and who is responsible for action items.
+
+### Available Models
+
+**Whisper Models** (faster-whisper):
+- `base` - Fast, ~140MB, decent quality (recommended for PoC)
+- `small` - ~460MB, better quality, still fast
+- `medium` - ~1.5GB, high quality, slower
+- `large-v3` - ~3GB, best quality, slowest
+
+**Claude Models**:
+- `claude-sonnet-4-20250514` (default)
+
+### Project Structure
+
+```
+/notulist
+  /src
+    notulist.py         # Main CLI entry point
+    recorder.py         # Audio recording module
+    transcriber.py      # Whisper transcription
+    diarizer.py         # Speaker diarization (optional)
+    summarizer.py       # Claude API integration
+  /audio-files          # .wav recordings
+  /transcripts          # .txt transcripts
+  /meeting-notes        # .md summaries
+  /prompts
+    default_prompt.txt  # The summarization prompt
+  pyproject.toml        # uv dependency management
+  .env.example          # Template for API keys
+```
+
+## Setup
+
+### Dependencies
+Using uv for dependency management:
+
+```bash
+uv sync
+```
+
+### Environment Variables
+Copy `.env.example` to `.env` and add your API keys:
+
+```
+# Required for all functionality
+ANTHROPIC_API_KEY=sk-ant-...
+
+# Optional: Required only for speaker identification
+HF_AUTH_TOKEN=your-hf-token-here
+```
+
+To get a Hugging Face token:
+1. Create a free account at https://huggingface.co
+2. Go to https://huggingface.co/settings/tokens
+3. Create a new token (read access is sufficient)
+4. Accept the pyannote model terms at https://huggingface.co/pyannote/speaker-diarization-3.1
+
+## Technical Details
+
+- **Audio Format**: WAV, 16kHz mono (optimal for Whisper)
+- **File Naming**: `meeting_YYYY-MM-DD_HH-MM-SS` timestamps
+- **API Keys**: Loaded from environment variables (never committed)

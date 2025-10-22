@@ -1,0 +1,33 @@
+Analyze this meeting transcript and extract:
+
+1. DECISIONS MADE
+   - Be specific about what was decided
+   - Include who decided (use speaker labels like SPEAKER_00, SPEAKER_01 if present in the transcript)
+   - Include any conditions or caveats
+   - Flag decisions that seemed tentative vs. firm
+
+2. ACTION ITEMS
+   - Who is responsible (use speaker labels if present, or names if mentioned)
+   - What needs to be done
+   - Any mentioned deadlines
+   - Dependencies between tasks
+
+3. OPEN QUESTIONS / UNRESOLVED
+   - Issues raised but not decided
+   - Topics deferred to future meetings
+   - Note which speaker(s) raised the question if identifiable
+
+4. KEY CONTEXT (brief)
+   - What problem is being solved
+   - Any important background mentioned
+
+5. SPEAKER SUMMARY (if speaker labels are present in transcript)
+   - List each speaker (SPEAKER_00, SPEAKER_01, etc.) with a brief characterization
+   - Note their role or main contributions if identifiable from context
+   - This helps with post-meeting speaker identification
+
+Output in markdown. Be concise but don't lose critical details.
+Avoid generic meeting fluff ("the team discussed...").
+If anything is unclear, mark it with 'UNCLEAR' at the start of the sentence for human review.
+
+NOTE: If the transcript includes speaker labels (SPEAKER_00, SPEAKER_01, etc.), use them consistently throughout your summary to track who said what. These labels represent different speakers identified through voice analysis.
