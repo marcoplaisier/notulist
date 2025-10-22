@@ -122,10 +122,13 @@ class Diarizer:
         else:
             diarization = self.pipeline(audio_dict)
 
-        # Extract segments
+        # Extract segments (pyannote 4.x API uses .tracks attribute)
         segments = []
-        for turn, _, speaker in diarization.itertracks(yield_label=True):
-            segments.append((turn.start, turn.end, speaker))
+
+        # In pyannote 4.x, diarization output has a .tracks attribute
+        for track in diarization.tracks:
+            for segment in track.segments:
+                segments.append((segment.start, segment.end, track.speaker))
 
         print(f"Identified {len(set(s[2] for s in segments))} unique speakers in {len(segments)} segments")
 
