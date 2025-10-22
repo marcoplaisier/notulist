@@ -12,13 +12,13 @@ from typing import Optional, Dict, List, Tuple
 try:
     from pyannote.audio import Pipeline
     import torch
-    import torchaudio
+    import soundfile as sf
     PYANNOTE_AVAILABLE = True
 except ImportError:
     PYANNOTE_AVAILABLE = False
     Pipeline = None
     torch = None
-    torchaudio = None
+    sf = None
 
 
 class Diarizer:
@@ -100,8 +100,15 @@ class Diarizer:
         else:
             print("Number of speakers will be estimated automatically")
 
-        # Load audio as waveform (workaround for AudioDecoder issue)
-        waveform, sample_rate = torchaudio.load(str(audio_path))
+        # Load audio as waveform using soundfile (workaround for AudioDecoder issue)
+        waveform, sample_rate = sf.read(str(audio_path))
+
+        # Convert to torch tensor and ensure correct shape (channels, samples)
+        waveform = torch.from_numpy(waveform.T).float()
+
+        # Ensure waveform has channel dimension
+        if waveform.ndim == 1:
+            waveform = waveform.unsqueeze(0)
 
         # Prepare audio dict in the format pyannote expects
         audio_dict = {
