@@ -6,12 +6,24 @@ by different speakers and assign labels to each speech segment.
 """
 
 import os
+import warnings
 from pathlib import Path
 from typing import Optional, Dict, List, Tuple
 
 try:
-    from pyannote.audio import Pipeline
     import torch
+
+    # Configure PyTorch to use new TF32 API settings (suppress deprecation warnings)
+    if hasattr(torch.backends.cuda, 'matmul'):
+        torch.backends.cuda.matmul.allow_tf32 = False
+    if hasattr(torch.backends.cudnn, 'allow_tf32'):
+        torch.backends.cudnn.allow_tf32 = False
+
+    # Suppress specific warnings from pyannote that are harmless
+    warnings.filterwarnings('ignore', message='TensorFloat-32.*', category=UserWarning)
+    warnings.filterwarnings('ignore', message='std.*degrees of freedom.*', category=UserWarning)
+
+    from pyannote.audio import Pipeline
     import soundfile as sf
     PYANNOTE_AVAILABLE = True
 except ImportError:
