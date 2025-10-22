@@ -6,7 +6,7 @@ from faster_whisper import WhisperModel
 import sys
 
 try:
-    from .diarizer import Diarizer
+    from diarizer import Diarizer
     DIARIZATION_AVAILABLE = True
 except ImportError:
     DIARIZATION_AVAILABLE = False
