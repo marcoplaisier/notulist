@@ -56,7 +56,7 @@ class Diarizer:
         try:
             self.pipeline = Pipeline.from_pretrained(
                 "pyannote/speaker-diarization-3.1",
-                use_auth_token=self.auth_token
+                token=self.auth_token
             )
 
             # Move pipeline to specified device
