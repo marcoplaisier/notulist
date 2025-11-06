@@ -66,6 +66,9 @@ python src/notulist.py transcribe audio-files/meeting_2025-10-16.wav --model=bas
 # Transcribe with speaker identification (requires HF_AUTH_TOKEN)
 python src/notulist.py transcribe audio-files/meeting_2025-10-16.wav --model=base --enable-diarization --num-speakers=2
 
+# Transcribe with glossary corrections for improved accuracy
+python src/notulist.py transcribe audio-files/meeting_2025-10-16.wav --glossary=.glossary.txt
+
 # Summarize (saves to meeting-notes/)
 python src/notulist.py summarize transcripts/meeting_2025-10-16.txt --prompt=prompts/default_prompt.txt
 ```
@@ -97,6 +100,38 @@ SPEAKER_00: Great, and I'll focus on the frontend.
 
 The summarizer will automatically use speaker labels to track who made decisions and who is responsible for action items.
 
+### Glossary-Based Corrections
+
+Whisper often mishears domain-specific terms, names, and acronyms. The glossary feature applies corrections after transcription to fix these common mistakes.
+
+**Create a glossary file** (`.glossary.txt`):
+```
+# People's names (helps Whisper during transcription)
+John Smith
+Jane Doe
+
+# Corrections (wrong -> correct)
+PET -> KET
+pet -> KET
+Acme Corporation -> ACME Corp
+```
+
+**Usage:**
+```bash
+python src/notulist.py transcribe audio.wav --glossary=.glossary.txt
+```
+
+**How it works:**
+1. Names in the glossary guide Whisper during transcription (initial_prompt)
+2. After transcription, corrections are applied using pattern matching
+3. Corrections are case-sensitive and use word boundaries
+
+**Tips:**
+- Start with common mistakes you notice in your transcripts
+- Add all variations (PET, pet, Pet) for thorough corrections
+- Test and iterate - add corrections as you find new mistakes
+- See `.glossary.txt` for more examples and format details
+
 ### Available Models
 
 **Whisper Models** (faster-whisper):
@@ -106,7 +141,7 @@ The summarizer will automatically use speaker labels to track who made decisions
 - `large-v3` - ~3GB, best quality, slowest
 
 **Claude Models**:
-- `claude-sonnet-4-20250514` (default)
+- `claude-sonnet-4-5-20250929` (default)
 
 ### Project Structure
 

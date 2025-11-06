@@ -132,6 +132,14 @@ def cmd_transcribe(args):
             print("Set it in your .env file or environment: HF_AUTH_TOKEN=your_token_here")
             sys.exit(1)
 
+    # Get glossary path if provided
+    glossary_path = None
+    if args.glossary:
+        glossary_path = Path(args.glossary)
+        if not glossary_path.exists():
+            print(f"Error: Glossary file not found: {glossary_path}")
+            sys.exit(1)
+
     # Transcribe
     try:
         transcriber.transcribe(
@@ -140,6 +148,7 @@ def cmd_transcribe(args):
             enable_diarization=args.enable_diarization,
             hf_auth_token=hf_auth_token,
             num_speakers=args.num_speakers,
+            glossary_path=glossary_path,
         )
     except Exception as e:
         print(f"Error during transcription: {e}")
@@ -246,6 +255,10 @@ def main():
         "--num-speakers",
         type=int,
         help="Expected number of speakers (optional, will auto-detect if not specified)",
+    )
+    transcribe_parser.add_argument(
+        "--glossary",
+        help="Path to glossary file for corrections (optional)",
     )
 
     # Summarize command
