@@ -10,22 +10,34 @@ import warnings
 from pathlib import Path
 from typing import Optional, Dict, List, Tuple
 
+# Set up warning filters BEFORE importing torch or pyannote
+# This prevents warnings from showing during import
+warnings.filterwarnings('ignore', message='.*TensorFloat-32.*', category=UserWarning)
+warnings.filterwarnings('ignore', message='.*TF32.*', category=UserWarning)
+warnings.filterwarnings('ignore', message='.*allow_tf32.*', category=UserWarning)
+warnings.filterwarnings('ignore', message='.*std.*degrees of freedom.*', category=UserWarning)
+warnings.filterwarnings('ignore', message='.*torchcodec.*', category=UserWarning)
+warnings.filterwarnings('ignore', message='.*AudioDecoder.*', category=UserWarning)
+warnings.filterwarnings('ignore', category=UserWarning, module='pyannote.audio.core.io')
+
 try:
     import torch
 
-    # Configure PyTorch to use new TF32 API settings (PyTorch 2.9+ API)
-    # This prevents the deprecation warning about old allow_tf32 settings
+    # Configure PyTorch TF32 settings consistently across old and new APIs
+    # PyTorch 2.9+ expects both APIs to be set consistently to avoid errors
+    # We disable TF32 for numerical stability in audio processing
+
+    # Set old API flags (for backward compatibility)
+    if hasattr(torch.backends.cuda, 'matmul'):
+        torch.backends.cuda.matmul.allow_tf32 = False
+    if hasattr(torch.backends.cudnn, 'allow_tf32'):
+        torch.backends.cudnn.allow_tf32 = False
+
+    # Set new API flags (PyTorch 2.9+)
     if hasattr(torch.backends.cuda.matmul, 'fp32_precision'):
         torch.backends.cuda.matmul.fp32_precision = 'ieee'
     if hasattr(torch.backends.cudnn.conv, 'fp32_precision'):
         torch.backends.cudnn.conv.fp32_precision = 'ieee'
-
-    # Suppress specific warnings from pyannote and torch that are harmless
-    warnings.filterwarnings('ignore', message='.*TensorFloat-32.*', category=UserWarning)
-    warnings.filterwarnings('ignore', message='.*TF32.*', category=UserWarning)
-    warnings.filterwarnings('ignore', message='.*std.*degrees of freedom.*', category=UserWarning)
-    warnings.filterwarnings('ignore', message='.*torchcodec.*', category=UserWarning)
-    warnings.filterwarnings('ignore', message='.*AudioDecoder.*', category=UserWarning)
 
     from pyannote.audio import Pipeline
     import soundfile as sf

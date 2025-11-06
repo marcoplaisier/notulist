@@ -13,6 +13,7 @@ from pathlib import Path
 # These must be set before importing torch or pyannote
 warnings.filterwarnings('ignore', message='.*TensorFloat-32.*', category=UserWarning)
 warnings.filterwarnings('ignore', message='.*TF32.*', category=UserWarning)
+warnings.filterwarnings('ignore', message='.*allow_tf32.*', category=UserWarning)
 warnings.filterwarnings('ignore', message='.*torchcodec.*', category=UserWarning)
 warnings.filterwarnings('ignore', message='.*AudioDecoder.*', category=UserWarning)
 warnings.filterwarnings('ignore', message='.*Please use the new API settings.*', category=UserWarning)
