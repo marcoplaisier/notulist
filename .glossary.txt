@@ -1,0 +1,56 @@
+# Notulist Glossary File
+#
+# This file contains terms for improving transcription accuracy.
+#
+# Format:
+#   - Lines starting with # are comments
+#   - Single terms (names) help guide Whisper's transcription
+#   - Corrections use the format: wrong -> correct
+#   - Corrections are case-sensitive
+#
+# Tips:
+#   - Add people's names as single terms
+#   - Add common misheard acronyms as corrections (e.g., PET -> KET)
+#   - Add company names with corrections for consistency
+#   - Test and iterate - add corrections as you find mistakes
+
+# ============================================================================
+# PEOPLE'S NAMES
+# ============================================================================
+# Add names of meeting participants (one per line)
+# These help Whisper recognize names during transcription
+
+# Example:
+# John Smith
+# Jane Doe
+
+
+# ============================================================================
+# TECHNICAL TERMS & ACRONYMS
+# ============================================================================
+# Common mistakes in technical terms and environment names
+
+# Environment names
+PET -> KET
+pet -> KET
+Pet -> KET
+
+
+# ============================================================================
+# COMPANY & PRODUCT NAMES
+# ============================================================================
+# Ensure consistent formatting of company and product names
+
+# Example:
+# Acme Corporation -> ACME Corp
+# acme corp -> ACME Corp
+
+
+# ============================================================================
+# DOMAIN-SPECIFIC TERMS
+# ============================================================================
+# Add your industry/domain-specific terms here
+
+# Example:
+# API -> API
+# api -> API

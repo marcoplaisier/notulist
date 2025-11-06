@@ -12,6 +12,13 @@ except ImportError:
     DIARIZATION_AVAILABLE = False
     Diarizer = None
 
+try:
+    from glossary import Glossary
+    GLOSSARY_AVAILABLE = True
+except ImportError:
+    GLOSSARY_AVAILABLE = False
+    Glossary = None
+
 
 class Transcriber:
     """Handles audio transcription using faster-whisper."""
@@ -86,6 +93,7 @@ class Transcriber:
         enable_diarization: bool = False,
         hf_auth_token: Optional[str] = None,
         num_speakers: Optional[int] = None,
+        glossary_path: Optional[Path] = None,
     ) -> str:
         """Transcribe audio file to text.
 
@@ -96,12 +104,27 @@ class Transcriber:
             enable_diarization: Enable speaker identification
             hf_auth_token: Hugging Face auth token (required for diarization)
             num_speakers: Expected number of speakers (None for auto-detection)
+            glossary_path: Path to glossary file for corrections (optional)
 
         Returns:
             Transcribed text (with speaker labels if diarization is enabled)
         """
         if not audio_path.exists():
             raise FileNotFoundError(f"Audio file not found: {audio_path}")
+
+        # Load glossary if provided
+        glossary = None
+        initial_prompt = None
+        if glossary_path and GLOSSARY_AVAILABLE:
+            try:
+                glossary = Glossary(glossary_path)
+                initial_prompt = glossary.get_initial_prompt()
+                if initial_prompt:
+                    print(f"Using glossary: {glossary_path.name}")
+                    print(f"  Initial prompt: {initial_prompt[:80]}...")
+            except Exception as e:
+                print(f"Warning: Failed to load glossary: {e}")
+                glossary = None
 
         # Load model if not already loaded
         if self.model is None:
@@ -121,6 +144,7 @@ class Transcriber:
                 beam_size=5,
                 vad_filter=True,  # Voice activity detection to filter silence
                 vad_parameters=dict(min_silence_duration_ms=500),
+                initial_prompt=initial_prompt,  # Use glossary prompt if available
             )
         except Exception as e:
             error_msg = str(e).lower()
@@ -141,6 +165,7 @@ class Transcriber:
                     beam_size=5,
                     vad_filter=True,
                     vad_parameters=dict(min_silence_duration_ms=500),
+                    initial_prompt=initial_prompt,  # Use glossary prompt if available
                 )
             else:
                 raise
@@ -199,6 +224,11 @@ class Transcriber:
             # Format without speaker labels (original behavior)
             transcript_parts = [seg["text"] for seg in labeled_segments]
             transcript = " ".join(transcript_parts)
+
+        # Apply glossary corrections if available
+        if glossary:
+            print("\nApplying glossary corrections...")
+            transcript = glossary.apply_corrections(transcript)
 
         # Save to file
         if output_path is None:
