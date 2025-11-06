@@ -13,15 +13,19 @@ from typing import Optional, Dict, List, Tuple
 try:
     import torch
 
-    # Configure PyTorch to use new TF32 API settings (suppress deprecation warnings)
-    if hasattr(torch.backends.cuda, 'matmul'):
-        torch.backends.cuda.matmul.allow_tf32 = False
-    if hasattr(torch.backends.cudnn, 'allow_tf32'):
-        torch.backends.cudnn.allow_tf32 = False
+    # Configure PyTorch to use new TF32 API settings (PyTorch 2.9+ API)
+    # This prevents the deprecation warning about old allow_tf32 settings
+    if hasattr(torch.backends.cuda.matmul, 'fp32_precision'):
+        torch.backends.cuda.matmul.fp32_precision = 'ieee'
+    if hasattr(torch.backends.cudnn.conv, 'fp32_precision'):
+        torch.backends.cudnn.conv.fp32_precision = 'ieee'
 
-    # Suppress specific warnings from pyannote that are harmless
-    warnings.filterwarnings('ignore', message='TensorFloat-32.*', category=UserWarning)
-    warnings.filterwarnings('ignore', message='std.*degrees of freedom.*', category=UserWarning)
+    # Suppress specific warnings from pyannote and torch that are harmless
+    warnings.filterwarnings('ignore', message='.*TensorFloat-32.*', category=UserWarning)
+    warnings.filterwarnings('ignore', message='.*TF32.*', category=UserWarning)
+    warnings.filterwarnings('ignore', message='.*std.*degrees of freedom.*', category=UserWarning)
+    warnings.filterwarnings('ignore', message='.*torchcodec.*', category=UserWarning)
+    warnings.filterwarnings('ignore', message='.*AudioDecoder.*', category=UserWarning)
 
     from pyannote.audio import Pipeline
     import soundfile as sf

@@ -5,6 +5,23 @@ import wave
 from datetime import datetime
 from pathlib import Path
 import sys
+import os
+from contextlib import contextmanager
+
+
+@contextmanager
+def suppress_stderr():
+    """Temporarily suppress stderr output (for ALSA/Jack warnings)."""
+    devnull = os.open(os.devnull, os.O_WRONLY)
+    old_stderr = os.dup(2)
+    sys.stderr.flush()
+    os.dup2(devnull, 2)
+    os.close(devnull)
+    try:
+        yield
+    finally:
+        os.dup2(old_stderr, 2)
+        os.close(old_stderr)
 
 
 class AudioRecorder:
@@ -40,7 +57,8 @@ class AudioRecorder:
         Returns:
             Dictionary with device information
         """
-        p = pyaudio.PyAudio()
+        with suppress_stderr():
+            p = pyaudio.PyAudio()
         try:
             if device_index is None:
                 device_index = p.get_default_input_device_info()["index"]
@@ -54,7 +72,8 @@ class AudioRecorder:
         Returns:
             List of device info dictionaries
         """
-        p = pyaudio.PyAudio()
+        with suppress_stderr():
+            p = pyaudio.PyAudio()
         devices = []
         try:
             for i in range(p.get_device_count()):
@@ -76,7 +95,8 @@ class AudioRecorder:
             output_path: Path where to save the WAV file
             device_index: Audio device index, or None for default
         """
-        p = pyaudio.PyAudio()
+        with suppress_stderr():
+            p = pyaudio.PyAudio()
         self.frames = []
 
         try:
@@ -138,7 +158,8 @@ class AudioRecorder:
         """
         with wave.open(str(output_path), "wb") as wf:
             wf.setnchannels(self.channels)
-            wf.setsampwidth(pyaudio.PyAudio().get_sample_size(self.audio_format))
+            with suppress_stderr():
+                wf.setsampwidth(pyaudio.PyAudio().get_sample_size(self.audio_format))
             wf.setframerate(self.sample_rate)
             wf.writeframes(b"".join(self.frames))
 
@@ -158,7 +179,8 @@ def generate_filename(prefix: str = "meeting") -> str:
 
 if __name__ == "__main__":
     # Simple test mode
-    recorder = AudioRecorder()
+    with suppress_stderr():
+        recorder = AudioRecorder()
 
     if len(sys.argv) > 1 and sys.argv[1] == "--list-devices":
         print("Available audio input devices:")

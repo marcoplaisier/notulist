@@ -6,7 +6,18 @@ Main CLI interface for recording, transcribing, and summarizing meetings.
 
 import os
 import sys
+import warnings
 from pathlib import Path
+
+# Suppress harmless warnings from PyTorch, pyannote, and audio libraries
+# These must be set before importing torch or pyannote
+warnings.filterwarnings('ignore', message='.*TensorFloat-32.*', category=UserWarning)
+warnings.filterwarnings('ignore', message='.*TF32.*', category=UserWarning)
+warnings.filterwarnings('ignore', message='.*torchcodec.*', category=UserWarning)
+warnings.filterwarnings('ignore', message='.*AudioDecoder.*', category=UserWarning)
+warnings.filterwarnings('ignore', message='.*Please use the new API settings.*', category=UserWarning)
+# Suppress pyannote.audio warnings about torchcodec - catch by module
+warnings.filterwarnings('ignore', category=UserWarning, module='pyannote.audio.core.io')
 
 # Set up CUDA library paths before any imports that use CUDA
 def setup_cuda_paths():
@@ -251,8 +262,8 @@ def main():
     )
     summarize_parser.add_argument(
         "--model",
-        default="claude-sonnet-4-20250514",
-        help="Claude model to use (default: claude-sonnet-4-20250514)",
+        default="claude-sonnet-4-5-20250929",
+        help="Claude model to use (default: claude-sonnet-4-5-20250929)",
     )
 
     # Parse arguments
