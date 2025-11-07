@@ -88,12 +88,15 @@ class AudioRecorder:
         finally:
             p.terminate()
 
-    def record(self, output_path: Path, device_index: int = None) -> None:
+    def record(self, output_path: Path, device_index: int = None) -> dict:
         """Record audio until user stops (Ctrl+C).
 
         Args:
             output_path: Path where to save the WAV file
             device_index: Audio device index, or None for default
+
+        Returns:
+            Dictionary with recording metadata (duration, device info, etc.)
         """
         with suppress_stderr():
             p = pyaudio.PyAudio()
@@ -146,6 +149,15 @@ class AudioRecorder:
             # Save to file
             self._save_wav(output_path)
             print(f"Saved to: {output_path}")
+
+            # Return recording metadata
+            return {
+                "duration_seconds": duration,
+                "sample_rate": self.sample_rate,
+                "channels": self.channels,
+                "device_index": device_index,
+                "device_name": device_name
+            }
 
         finally:
             p.terminate()

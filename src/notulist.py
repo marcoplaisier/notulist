@@ -63,6 +63,7 @@ from dotenv import load_dotenv
 from recorder import AudioRecorder, generate_filename
 from transcriber import Transcriber
 from summarizer import Summarizer
+from database import NotesDatabase
 
 
 def cmd_record(args):
@@ -100,7 +101,24 @@ def cmd_record(args):
     output_path = output_dir / filename
 
     # Record
-    recorder.record(output_path, device_index=device_index)
+    metadata = recorder.record(output_path, device_index=device_index)
+
+    # Save to database
+    try:
+        db = NotesDatabase()
+        recording_id = db.add_recording(
+            filename=filename,
+            file_path=output_path,
+            duration_seconds=metadata["duration_seconds"],
+            sample_rate=metadata["sample_rate"],
+            channels=metadata["channels"],
+            device_index=metadata["device_index"],
+            device_name=metadata["device_name"]
+        )
+        print(f"Recording saved to database with ID: {recording_id}")
+        db.close()
+    except Exception as e:
+        print(f"Warning: Could not save to database: {e}")
 
 
 def cmd_transcribe(args):
@@ -142,7 +160,7 @@ def cmd_transcribe(args):
 
     # Transcribe
     try:
-        transcriber.transcribe(
+        result = transcriber.transcribe(
             audio_path,
             language=args.language,
             enable_diarization=args.enable_diarization,
@@ -150,6 +168,48 @@ def cmd_transcribe(args):
             num_speakers=args.num_speakers,
             glossary_path=glossary_path,
         )
+
+        # Save to database
+        try:
+            db = NotesDatabase()
+
+            # Get or create recording entry
+            recording = db.get_recording_by_path(audio_path)
+            if recording:
+                recording_id = recording['recording_id']
+            else:
+                # Recording not in database, create a minimal entry
+                recording_id = db.add_recording(
+                    filename=audio_path.name,
+                    file_path=audio_path,
+                    notes="Recording added during transcription"
+                )
+
+            # Save transcription
+            metadata = result['metadata']
+            transcription_id = db.add_transcription(
+                recording_id=recording_id,
+                filename=result['output_path'].name,
+                file_path=result['output_path'],
+                model_name=metadata['model_name'],
+                device=metadata['device'],
+                compute_type=metadata['compute_type'],
+                language=metadata['language'],
+                detected_language=metadata['detected_language'],
+                language_confidence=metadata['language_confidence'],
+                enable_diarization=metadata['enable_diarization'],
+                num_speakers=metadata['num_speakers'],
+                detected_speakers=metadata['detected_speakers'],
+                glossary_path=metadata['glossary_path'],
+                glossary_corrections=metadata['glossary_corrections'],
+                glossary_corrections_count=metadata['glossary_corrections_count'],
+                processing_time_seconds=metadata['processing_time_seconds']
+            )
+            print(f"Transcription saved to database with ID: {transcription_id}")
+            db.close()
+        except Exception as e:
+            print(f"Warning: Could not save to database: {e}")
+
     except Exception as e:
         print(f"Error during transcription: {e}")
         sys.exit(1)
@@ -180,7 +240,62 @@ def cmd_summarize(args):
 
     # Summarize
     try:
-        summarizer.summarize(transcript_path, prompt_path=prompt_path)
+        result = summarizer.summarize(transcript_path, prompt_path=prompt_path)
+
+        # Save to database
+        try:
+            db = NotesDatabase()
+
+            # Get or create transcription entry
+            transcription = db.get_transcription_by_path(transcript_path)
+            if transcription:
+                transcription_id = transcription['transcription_id']
+            else:
+                # Transcription not in database, need to find recording first
+                # Try to infer recording path from transcript path
+                transcript_stem = transcript_path.stem
+                audio_dir = Path(__file__).parent.parent / "audio-files"
+                audio_path = audio_dir / f"{transcript_stem}.wav"
+
+                recording = db.get_recording_by_path(audio_path) if audio_path.exists() else None
+                if recording:
+                    recording_id = recording['recording_id']
+                else:
+                    # Create minimal recording entry
+                    recording_id = db.add_recording(
+                        filename=f"{transcript_stem}.wav",
+                        file_path=audio_path if audio_path.exists() else Path(f"unknown/{transcript_stem}.wav"),
+                        notes="Recording added during summarization"
+                    )
+
+                # Create minimal transcription entry
+                transcription_id = db.add_transcription(
+                    recording_id=recording_id,
+                    filename=transcript_path.name,
+                    file_path=transcript_path,
+                    model_name="unknown",
+                    device="unknown",
+                    notes="Transcription added during summarization"
+                )
+
+            # Save summary
+            metadata = result['metadata']
+            summary_id = db.add_summary(
+                transcription_id=transcription_id,
+                filename=result['output_path'].name,
+                file_path=result['output_path'],
+                model_name=metadata['model_name'],
+                prompt_path=metadata['prompt_path'],
+                max_tokens=metadata['max_tokens'],
+                input_tokens=metadata['input_tokens'],
+                output_tokens=metadata['output_tokens'],
+                processing_time_seconds=metadata['processing_time_seconds']
+            )
+            print(f"Summary saved to database with ID: {summary_id}")
+            db.close()
+        except Exception as e:
+            print(f"Warning: Could not save to database: {e}")
+
     except Exception as e:
         print(f"Error during summarization: {e}")
         sys.exit(1)

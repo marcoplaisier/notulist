@@ -1,9 +1,10 @@
 """Transcription module using faster-whisper for Notulist."""
 
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Dict, Any
 from faster_whisper import WhisperModel
 import sys
+import time
 
 try:
     from diarizer import Diarizer
@@ -94,7 +95,7 @@ class Transcriber:
         hf_auth_token: Optional[str] = None,
         num_speakers: Optional[int] = None,
         glossary_path: Optional[Path] = None,
-    ) -> str:
+    ) -> Dict[str, Any]:
         """Transcribe audio file to text.
 
         Args:
@@ -107,8 +108,12 @@ class Transcriber:
             glossary_path: Path to glossary file for corrections (optional)
 
         Returns:
-            Transcribed text (with speaker labels if diarization is enabled)
+            Dictionary containing:
+            - transcript: Transcribed text (with speaker labels if diarization is enabled)
+            - output_path: Path where transcript was saved
+            - metadata: Dictionary with transcription parameters and results
         """
+        start_time = time.time()
         if not audio_path.exists():
             raise FileNotFoundError(f"Audio file not found: {audio_path}")
 
@@ -185,6 +190,7 @@ class Transcriber:
             print(f"  Segment {i}: {segment.start:.1f}s - {segment.end:.1f}s")
 
         # Optionally perform speaker diarization
+        detected_speakers = None
         if enable_diarization:
             if not DIARIZATION_AVAILABLE:
                 print("\nWARNING: Diarization requested but pyannote.audio is not available.")
@@ -199,6 +205,9 @@ class Transcriber:
                 labeled_segments = diarizer.assign_speakers_to_segments(
                     diarization_segments, segment_list
                 )
+                # Count unique speakers
+                speakers = set(seg.get("speaker") for seg in labeled_segments if seg.get("speaker"))
+                detected_speakers = len(speakers)
                 print("Speaker identification complete.\n")
         else:
             labeled_segments = segment_list
@@ -226,9 +235,13 @@ class Transcriber:
             transcript = " ".join(transcript_parts)
 
         # Apply glossary corrections if available
+        glossary_corrections = None
+        glossary_corrections_count = 0
         if glossary:
             print("\nApplying glossary corrections...")
-            transcript = glossary.apply_corrections(transcript)
+            transcript, corrections_applied = glossary.apply_corrections_with_count(transcript)
+            glossary_corrections = glossary.corrections
+            glossary_corrections_count = corrections_applied
 
         # Save to file
         if output_path is None:
@@ -238,11 +251,33 @@ class Transcriber:
         with open(output_path, "w", encoding="utf-8") as f:
             f.write(transcript)
 
+        processing_time = time.time() - start_time
+
         print(f"\nTranscription complete!")
         print(f"Saved to: {output_path}")
-        print(f"Length: {len(transcript)} characters\n")
+        print(f"Length: {len(transcript)} characters")
+        print(f"Processing time: {processing_time:.1f}s\n")
 
-        return transcript
+        # Return metadata along with transcript
+        return {
+            "transcript": transcript,
+            "output_path": output_path,
+            "metadata": {
+                "model_name": self.model_name,
+                "device": self.device,
+                "compute_type": self.compute_type,
+                "language": language,
+                "detected_language": info.language,
+                "language_confidence": info.language_probability,
+                "enable_diarization": enable_diarization,
+                "num_speakers": num_speakers,
+                "detected_speakers": detected_speakers,
+                "glossary_path": glossary_path,
+                "glossary_corrections": glossary_corrections,
+                "glossary_corrections_count": glossary_corrections_count,
+                "processing_time_seconds": processing_time
+            }
+        }
 
     def _generate_output_path(self, audio_path: Path) -> Path:
         """Generate output path for transcript based on audio filename.

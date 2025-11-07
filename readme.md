@@ -73,6 +73,40 @@ python src/notulist.py transcribe audio-files/meeting_2025-10-16.wav --glossary=
 python src/notulist.py summarize transcripts/meeting_2025-10-16.txt --prompt=prompts/default_prompt.txt
 ```
 
+### Database Tracking
+
+Notulist automatically tracks all recordings, transcriptions, and summaries in a SQLite database. This provides:
+- Complete pipeline history (recording → transcription → summary)
+- All transformation parameters used at each step
+- Processing times and token usage
+- Language detection and speaker counts
+- Glossary corrections applied
+
+**Database location:** `~/.notulist/notulist.db`
+
+**Query the database:**
+```bash
+# List all recordings
+python src/db_query.py recordings
+
+# List all transcriptions
+python src/db_query.py transcriptions
+
+# List transcriptions for a specific recording
+python src/db_query.py transcriptions --recording-id=1
+
+# List all summaries
+python src/db_query.py summaries
+
+# Show complete pipeline chain for a summary
+python src/db_query.py pipeline 1
+```
+
+The database automatically tracks:
+- **Recordings**: filename, duration, sample rate, device info
+- **Transcriptions**: Whisper model, device, language, diarization settings, glossary corrections
+- **Summaries**: Claude model, token usage, prompt used, processing time
+
 ### Speaker Identification (Diarization)
 
 Speaker identification helps reduce ambiguity in meeting notes by automatically detecting who said what. When enabled, transcripts will include speaker labels like `SPEAKER_00`, `SPEAKER_01`, etc.
@@ -153,11 +187,16 @@ python src/notulist.py transcribe audio.wav --glossary=.glossary.txt
     transcriber.py      # Whisper transcription
     diarizer.py         # Speaker diarization (optional)
     summarizer.py       # Claude API integration
+    glossary.py         # Glossary corrections
+    database.py         # SQLite database tracking
+    db_query.py         # Database query utility
   /audio-files          # .wav recordings
   /transcripts          # .txt transcripts
   /meeting-notes        # .md summaries
   /prompts
     default_prompt.txt  # The summarization prompt
+  ~/.notulist/
+    notulist.db         # SQLite database (auto-created)
   pyproject.toml        # uv dependency management
   .env.example          # Template for API keys
 ```

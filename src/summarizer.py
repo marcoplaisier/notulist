@@ -3,6 +3,8 @@
 from pathlib import Path
 import os
 import sys
+import time
+from typing import Dict, Any
 from anthropic import Anthropic
 
 
@@ -57,7 +59,7 @@ class Summarizer:
         output_path: Path = None,
         prompt_path: Path = None,
         max_tokens: int = 4096,
-    ) -> str:
+    ) -> Dict[str, Any]:
         """Summarize meeting transcript using Claude.
 
         Args:
@@ -67,8 +69,12 @@ class Summarizer:
             max_tokens: Maximum tokens for response
 
         Returns:
-            Summary text in markdown format
+            Dictionary containing:
+            - summary: Summary text in markdown format
+            - output_path: Path where summary was saved
+            - metadata: Dictionary with summarization parameters and results
         """
+        start_time = time.time()
         if not transcript_path.exists():
             raise FileNotFoundError(f"Transcript file not found: {transcript_path}")
 
@@ -115,9 +121,23 @@ class Summarizer:
         with open(output_path, "w", encoding="utf-8") as f:
             f.write(summary)
 
-        print(f"Saved to: {output_path}\n")
+        processing_time = time.time() - start_time
+        print(f"Saved to: {output_path}")
+        print(f"Processing time: {processing_time:.1f}s\n")
 
-        return summary
+        # Return metadata along with summary
+        return {
+            "summary": summary,
+            "output_path": output_path,
+            "metadata": {
+                "model_name": self.model,
+                "prompt_path": prompt_path,
+                "max_tokens": max_tokens,
+                "input_tokens": message.usage.input_tokens,
+                "output_tokens": message.usage.output_tokens,
+                "processing_time_seconds": processing_time
+            }
+        }
 
     def _generate_output_path(self, transcript_path: Path) -> Path:
         """Generate output path for summary based on transcript filename.
