@@ -118,6 +118,50 @@ class Glossary:
 
         return corrected
 
+    def apply_corrections_with_count(self, text: str) -> Tuple[str, int]:
+        """Apply corrections to transcribed text and return count.
+
+        Args:
+            text: Original transcription
+
+        Returns:
+            Tuple of (corrected text, total corrections count)
+        """
+        if not self.corrections:
+            return text, 0
+
+        corrected = text
+        total_corrections = 0
+        corrections_applied = []
+
+        for wrong, correct in self.corrections:
+            # Escape special regex characters in the wrong term
+            pattern = re.escape(wrong)
+
+            # Use word boundaries for whole-word matching (if it looks like a word)
+            # For acronyms like PET, we want whole-word matching
+            # For phrases, we don't need word boundaries
+            if wrong.replace(' ', '').isalnum():
+                # Single word or acronym - use word boundaries
+                if ' ' not in wrong:
+                    pattern = r'\b' + pattern + r'\b'
+
+            # Count occurrences before replacement
+            before_count = len(re.findall(pattern, corrected))
+            if before_count > 0:
+                corrected = re.sub(pattern, correct, corrected)
+                corrections_applied.append(f"{wrong} -> {correct} ({before_count}x)")
+                total_corrections += before_count
+
+        if corrections_applied:
+            print(f"Applied {len(corrections_applied)} corrections (total: {total_corrections}):")
+            for correction in corrections_applied[:10]:  # Show first 10
+                print(f"  - {correction}")
+            if len(corrections_applied) > 10:
+                print(f"  ... and {len(corrections_applied) - 10} more")
+
+        return corrected, total_corrections
+
     def save_template(self, output_path: Path) -> None:
         """Save a template glossary file with examples.
 
