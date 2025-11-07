@@ -56,6 +56,36 @@ If anything is unclear, mark it with 'UNCLEAR' at the start of the sentence for 
 ## Modular commands
 The first phase uses only commands and has no interface. The application has the following commands:
 
+### Complete Pipeline (Recommended)
+
+Run all three steps in one command:
+
+```bash
+# Basic pipeline (recommended for most users)
+python src/notulist.py pipeline
+
+# Pipeline with all options
+python src/notulist.py pipeline \
+  --device=default \
+  --model=base \
+  --transcribe-device=cuda \
+  --enable-diarization \
+  --num-speakers=2 \
+  --glossary=.glossary.txt \
+  --claude-model=claude-sonnet-4-5-20250929
+```
+
+The pipeline command will:
+1. **Record** your meeting (press Ctrl+C when done)
+2. **Transcribe** the audio with Whisper
+3. **Summarize** using Claude
+
+All files use the same timestamp for easy tracking, and everything is automatically saved to the database.
+
+### Individual Commands
+
+You can also run each step separately:
+
 ```bash
 # Record audio (saves to audio-files/)
 python src/notulist.py record --device=default
