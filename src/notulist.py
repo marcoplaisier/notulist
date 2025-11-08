@@ -64,6 +64,7 @@ from recorder import AudioRecorder, generate_filename
 from transcriber import Transcriber
 from summarizer import Summarizer
 from database import NotesDatabase
+from presets import PresetManager
 
 
 def cmd_record(args):
@@ -129,6 +130,37 @@ def cmd_transcribe(args):
         print(f"Error: Audio file not found: {audio_path}")
         sys.exit(1)
 
+    # Load preset if specified
+    language = args.language
+    num_speakers = args.num_speakers
+    enable_diarization = args.enable_diarization
+
+    if args.preset:
+        config_dir = Path.home() / ".notulist"
+        preset_manager = PresetManager(config_dir)
+        preset = preset_manager.get_preset(args.preset)
+
+        if not preset:
+            print(f"Error: Preset '{args.preset}' not found")
+            print("\nAvailable presets:")
+            for name, p in preset_manager.list_presets().items():
+                speakers_str = f"{p.num_speakers} speakers" if p.num_speakers else "auto-detect speakers"
+                print(f"  {name}: {p.language} - {speakers_str}")
+            sys.exit(1)
+
+        # Apply preset values (CLI args override preset)
+        if not language:
+            language = preset.language
+        if num_speakers is None and preset.num_speakers is not None:
+            num_speakers = preset.num_speakers
+        # Enable diarization if preset specifies speakers and it's not explicitly disabled
+        if not args.no_diarization and preset.num_speakers is not None:
+            enable_diarization = True
+
+        print(f"Using preset '{args.preset}': {preset.description}")
+        speakers_str = f"{num_speakers} speakers" if num_speakers else "auto-detect speakers"
+        print(f"Configuration: language={language}, {speakers_str}")
+
     # Determine device and compute type
     device = args.device
     compute_type = "float16" if device == "cuda" else "int8"
@@ -142,7 +174,7 @@ def cmd_transcribe(args):
 
     # Get HF auth token if diarization is enabled
     hf_auth_token = None
-    if args.enable_diarization:
+    if enable_diarization:
         hf_auth_token = os.getenv("HF_AUTH_TOKEN")
         if not hf_auth_token:
             print("Error: HF_AUTH_TOKEN environment variable is required for speaker diarization.")
@@ -162,10 +194,10 @@ def cmd_transcribe(args):
     try:
         result = transcriber.transcribe(
             audio_path,
-            language=args.language,
-            enable_diarization=args.enable_diarization,
+            language=language,
+            enable_diarization=enable_diarization,
             hf_auth_token=hf_auth_token,
-            num_speakers=args.num_speakers,
+            num_speakers=num_speakers,
             glossary_path=glossary_path,
         )
 
@@ -212,6 +244,62 @@ def cmd_transcribe(args):
 
     except Exception as e:
         print(f"Error during transcription: {e}")
+        sys.exit(1)
+
+
+def cmd_list_presets(args):
+    """Handle list-presets command."""
+    config_dir = Path.home() / ".notulist"
+    preset_manager = PresetManager(config_dir)
+    presets = preset_manager.list_presets()
+
+    if not presets:
+        print("No presets found.")
+        print(f"Presets are stored in: {preset_manager.presets_file}")
+        return
+
+    print("Available meeting presets:\n")
+    for name, preset in sorted(presets.items()):
+        speakers_str = f"{preset.num_speakers} speakers" if preset.num_speakers else "auto-detect speakers"
+        print(f"  {name}")
+        print(f"    Language: {preset.language}")
+        print(f"    Speakers: {speakers_str}")
+        if preset.description:
+            print(f"    Description: {preset.description}")
+        print()
+
+    print(f"Use with: python src/notulist.py transcribe <audio_file> --preset <name>")
+
+
+def cmd_add_preset(args):
+    """Handle add-preset command."""
+    config_dir = Path.home() / ".notulist"
+    preset_manager = PresetManager(config_dir)
+
+    preset_manager.add_preset(
+        name=args.name,
+        language=args.language,
+        num_speakers=args.num_speakers,
+        description=args.description or "",
+    )
+
+    speakers_str = f"{args.num_speakers} speakers" if args.num_speakers else "auto-detect speakers"
+    print(f"Preset '{args.name}' added successfully!")
+    print(f"  Language: {args.language}")
+    print(f"  Speakers: {speakers_str}")
+    if args.description:
+        print(f"  Description: {args.description}")
+
+
+def cmd_delete_preset(args):
+    """Handle delete-preset command."""
+    config_dir = Path.home() / ".notulist"
+    preset_manager = PresetManager(config_dir)
+
+    if preset_manager.delete_preset(args.name):
+        print(f"Preset '{args.name}' deleted successfully!")
+    else:
+        print(f"Error: Preset '{args.name}' not found")
         sys.exit(1)
 
 
@@ -346,6 +434,10 @@ def main():
         help="Path to audio file (WAV format)",
     )
     transcribe_parser.add_argument(
+        "--preset",
+        help="Meeting preset to use (e.g., 'standup', 'checkin', 'general', 'dutch-1on1', 'english-1on1')",
+    )
+    transcribe_parser.add_argument(
         "--model",
         default="base",
         choices=list(Transcriber.AVAILABLE_MODELS.keys()),
@@ -359,7 +451,7 @@ def main():
     )
     transcribe_parser.add_argument(
         "--language",
-        help="Language code (e.g., 'en', 'nl'). Auto-detect if not specified.",
+        help="Language code (e.g., 'en', 'nl'). Overrides preset language if both specified.",
     )
     transcribe_parser.add_argument(
         "--enable-diarization",
@@ -367,9 +459,14 @@ def main():
         help="Enable speaker identification (requires HF_AUTH_TOKEN environment variable)",
     )
     transcribe_parser.add_argument(
+        "--no-diarization",
+        action="store_true",
+        help="Disable speaker diarization even if preset specifies it",
+    )
+    transcribe_parser.add_argument(
         "--num-speakers",
         type=int,
-        help="Expected number of speakers (optional, will auto-detect if not specified)",
+        help="Expected number of speakers. Overrides preset if both specified.",
     )
     transcribe_parser.add_argument(
         "--glossary",
@@ -395,6 +492,46 @@ def main():
         help="Claude model to use (default: claude-sonnet-4-5-20250929)",
     )
 
+    # List presets command
+    list_presets_parser = subparsers.add_parser(
+        "list-presets",
+        help="List all available meeting presets",
+    )
+
+    # Add preset command
+    add_preset_parser = subparsers.add_parser(
+        "add-preset",
+        help="Add or update a meeting preset",
+    )
+    add_preset_parser.add_argument(
+        "name",
+        help="Preset name (e.g., 'standup', 'all-hands')",
+    )
+    add_preset_parser.add_argument(
+        "--language",
+        required=True,
+        help="Language code (e.g., 'en', 'nl')",
+    )
+    add_preset_parser.add_argument(
+        "--num-speakers",
+        type=int,
+        help="Expected number of speakers (omit for auto-detect)",
+    )
+    add_preset_parser.add_argument(
+        "--description",
+        help="Human-readable description of the preset",
+    )
+
+    # Delete preset command
+    delete_preset_parser = subparsers.add_parser(
+        "delete-preset",
+        help="Delete a meeting preset",
+    )
+    delete_preset_parser.add_argument(
+        "name",
+        help="Name of preset to delete",
+    )
+
     # Parse arguments
     args = parser.parse_args()
 
@@ -409,6 +546,12 @@ def main():
         cmd_transcribe(args)
     elif args.command == "summarize":
         cmd_summarize(args)
+    elif args.command == "list-presets":
+        cmd_list_presets(args)
+    elif args.command == "add-preset":
+        cmd_add_preset(args)
+    elif args.command == "delete-preset":
+        cmd_delete_preset(args)
 
 
 if __name__ == "__main__":

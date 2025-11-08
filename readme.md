@@ -69,9 +69,40 @@ python src/notulist.py transcribe audio-files/meeting_2025-10-16.wav --model=bas
 # Transcribe with glossary corrections for improved accuracy
 python src/notulist.py transcribe audio-files/meeting_2025-10-16.wav --glossary=.glossary.txt
 
+# Transcribe using a meeting preset (recommended for recurring meetings)
+python src/notulist.py transcribe audio-files/meeting_2025-10-16.wav --preset standup
+
 # Summarize (saves to meeting-notes/)
 python src/notulist.py summarize transcripts/meeting_2025-10-16.txt --prompt=prompts/default_prompt.txt
 ```
+
+### Meeting Presets
+
+For recurring meetings, use presets to save time on configuration. Presets store default language and participant count settings.
+
+**Default presets available:**
+- `standup` - English, 2-6 participants
+- `checkin` - Dutch, 2-4 participants
+- `general` - Dutch, many participants (auto-detect)
+- `dutch-1on1` - Dutch, 2 speakers
+- `english-1on1` - English, 2 speakers
+
+**Usage:**
+```bash
+# List available presets
+python src/notulist.py list-presets
+
+# Use a preset
+python src/notulist.py transcribe audio.wav --preset standup
+
+# Create custom preset
+python src/notulist.py add-preset team-sync --language en --num-speakers 8
+
+# Override preset values
+python src/notulist.py transcribe audio.wav --preset standup --language nl
+```
+
+See [PRESETS.md](PRESETS.md) for detailed documentation on managing and using presets.
 
 ### Database Tracking
 
@@ -188,6 +219,7 @@ python src/notulist.py transcribe audio.wav --glossary=.glossary.txt
     diarizer.py         # Speaker diarization (optional)
     summarizer.py       # Claude API integration
     glossary.py         # Glossary corrections
+    presets.py          # Meeting preset management
     database.py         # SQLite database tracking
     db_query.py         # Database query utility
   /audio-files          # .wav recordings
@@ -197,8 +229,10 @@ python src/notulist.py transcribe audio.wav --glossary=.glossary.txt
     default_prompt.txt  # The summarization prompt
   ~/.notulist/
     notulist.db         # SQLite database (auto-created)
+    presets.json        # Meeting presets (auto-created)
   pyproject.toml        # uv dependency management
   .env.example          # Template for API keys
+  PRESETS.md            # Meeting presets documentation
 ```
 
 ## Setup
