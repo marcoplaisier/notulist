@@ -7,6 +7,7 @@ by different speakers and assign labels to each speech segment.
 
 import os
 import warnings
+from bisect import bisect_right
 from pathlib import Path
 from typing import Optional, Dict, List, Tuple
 
@@ -47,6 +48,57 @@ except ImportError:
     Pipeline = None
     torch = None
     sf = None
+
+
+def assign_speakers_to_words(
+    diarization_segments: List[Tuple[float, float, str]], words: List[Dict]
+) -> List[Dict]:
+    """Label each timed word with a speaker.
+
+    A word gets the speaker whose diarization segment overlaps it most. Words
+    that fall in a gap between segments take the speaker of the nearest
+    labelled word, so short pauses and trimmed segment edges don't turn into
+    UNKNOWN. Words stay UNKNOWN only if no word overlaps any segment.
+
+    Args:
+        diarization_segments: (start, end, speaker) tuples
+        words: dicts with 'start', 'end' and 'text', in time order
+
+    Returns:
+        Copies of the words with a 'speaker' field added
+    """
+    segments = sorted(diarization_segments)
+    starts = [start for start, _, _ in segments]
+    speakers: List[Optional[str]] = []
+    for word in words:
+        best, best_overlap = None, 0.0
+        # Segments starting before the word ends; overlapping diarization
+        # rarely stacks more than a few deep, so look back a bounded number.
+        i = bisect_right(starts, word["end"])
+        for start, end, speaker in segments[max(0, i - 10) : i]:
+            overlap = min(end, word["end"]) - max(start, word["start"])
+            if overlap > best_overlap:
+                best, best_overlap = speaker, overlap
+        speakers.append(best)
+
+    # Fill gaps from the nearest labelled word in time
+    labelled = [i for i, s in enumerate(speakers) if s is not None]
+    result = []
+    for i, word in enumerate(words):
+        speaker = speakers[i]
+        if speaker is None and labelled:
+            j = bisect_right(labelled, i)
+            candidates = [labelled[k] for k in (j - 1, j) if 0 <= k < len(labelled)]
+            nearest = min(
+                candidates,
+                key=lambda c: min(
+                    abs(words[c]["end"] - word["start"]),
+                    abs(words[c]["start"] - word["end"]),
+                ),
+            )
+            speaker = speakers[nearest]
+        result.append({**word, "speaker": speaker or "UNKNOWN"})
+    return result
 
 
 class Diarizer:
@@ -154,8 +206,11 @@ class Diarizer:
         # In pyannote 4.x, DiarizeOutput is a dataclass with speaker_diarization attribute
         segments = []
 
-        # Get the actual Annotation object from the DiarizeOutput
-        annotation = diarization.speaker_diarization
+        # Use the exclusive diarization (one speaker at a time) when available:
+        # pyannote provides it for aligning speakers with a transcript.
+        annotation = getattr(
+            diarization, "exclusive_speaker_diarization", None
+        ) or diarization.speaker_diarization
 
         # Iterate using the standard pyannote.core.Annotation API
         for segment, _, speaker in annotation.itertracks(yield_label=True):
