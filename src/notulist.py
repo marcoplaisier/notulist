@@ -232,9 +232,9 @@ def main():
     )
     transcribe_parser.add_argument(
         "--model",
-        default="base",
+        default="cohere-2.0",
         choices=list(Transcriber.AVAILABLE_MODELS.keys()),
-        help="Transcription model: Whisper size or cohere-2.0[-nano] (default: base)",
+        help="Transcription model: cohere-2.0[-nano] or a Whisper size (default: cohere-2.0)",
     )
     transcribe_parser.add_argument(
         "--device",

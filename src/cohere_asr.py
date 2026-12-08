@@ -105,7 +105,7 @@ class CohereASR:
             from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor
         except ImportError as e:
             raise ImportError(
-                "Cohere Transcribe needs the 'cohere' extra: uv sync --extra cohere"
+                "Cohere Transcribe needs transformers: run uv sync"
             ) from e
 
         dtype = torch.bfloat16 if self.device == "cuda" else torch.float32
