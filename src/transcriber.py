@@ -6,13 +6,14 @@ from faster_whisper import WhisperModel
 import sys
 
 try:
-    from diarizer import Diarizer
+    from diarizer import Diarizer, assign_speakers_to_words
     DIARIZATION_AVAILABLE = True
 except ImportError:
     DIARIZATION_AVAILABLE = False
     Diarizer = None
+    assign_speakers_to_words = None
 
-from cohere_asr import CohereASR
+from cohere_asr import CohereASR, words_to_segments
 
 try:
     from glossary import Glossary
@@ -151,9 +152,11 @@ class Transcriber:
         else:
             print("Language: auto-detect")
 
+        words = None
         if self.is_cohere:
             print("Transcribing...")
-            segment_list = self.model.transcribe(audio_path, language=language)
+            words = self.model.transcribe_words(audio_path, language=language)
+            segment_list = words_to_segments(words)
             for i, segment in enumerate(segment_list, 1):
                 print(f"  Segment {i}: {segment['start']:.1f}s - {segment['end']:.1f}s")
         else:
@@ -217,9 +220,16 @@ class Transcriber:
                 diarizer = Diarizer(auth_token=hf_auth_token)
                 diarizer.load_pipeline(device=self.device)
                 diarization_segments = diarizer.diarize(audio_path, num_speakers=num_speakers)
-                labeled_segments = diarizer.assign_speakers_to_segments(
-                    diarization_segments, segment_list
-                )
+                if words is not None:
+                    # Cohere gives word timestamps: label each word, then
+                    # regroup so segments also split where the speaker changes
+                    labeled_segments = words_to_segments(
+                        assign_speakers_to_words(diarization_segments, words)
+                    )
+                else:
+                    labeled_segments = diarizer.assign_speakers_to_segments(
+                        diarization_segments, segment_list
+                    )
                 print("Speaker identification complete.\n")
         else:
             labeled_segments = segment_list

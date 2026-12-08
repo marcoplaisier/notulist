@@ -54,24 +54,31 @@ def _window_bounds(audio: np.ndarray) -> list[tuple]:
 
 
 def words_to_segments(words: list[dict]) -> list[dict]:
-    """Group timed words into sentence-like segments."""
+    """Group timed words into sentence-like segments.
+
+    A segment ends at sentence punctuation, a long pause, the length cap, or,
+    when words carry a "speaker", wherever the speaker changes. Segments then
+    carry that speaker too.
+    """
     segments, current = [], []
 
     def flush():
         if current:
-            segments.append(
-                {
-                    "start": current[0]["start"],
-                    "end": current[-1]["end"],
-                    "text": " ".join(w["text"] for w in current),
-                }
-            )
+            segment = {
+                "start": current[0]["start"],
+                "end": current[-1]["end"],
+                "text": " ".join(w["text"] for w in current),
+            }
+            if "speaker" in current[0]:
+                segment["speaker"] = current[0]["speaker"]
+            segments.append(segment)
             current.clear()
 
     for word in words:
         if current and (
             word["start"] - current[-1]["end"] > PAUSE_SECONDS
             or word["end"] - current[0]["start"] > MAX_SEGMENT_SECONDS
+            or word.get("speaker") != current[-1].get("speaker")
         ):
             flush()
         current.append(word)
@@ -116,6 +123,12 @@ class CohereASR:
 
     def transcribe(self, audio_path: Path, language: str | None = None) -> list[dict]:
         """Transcribe a file and return segments with start, end and text."""
+        return words_to_segments(self.transcribe_words(audio_path, language))
+
+    def transcribe_words(
+        self, audio_path: Path, language: str | None = None
+    ) -> list[dict]:
+        """Transcribe a file and return its words with start, end and text."""
         if self.model is None:
             self.load()
 
@@ -132,7 +145,7 @@ class CohereASR:
                 words.append(
                     {"start": ws + offset, "end": we + offset, "text": word["text"]}
                 )
-        return words_to_segments(words)
+        return words
 
     def _transcribe_window(self, audio: np.ndarray, language: str | None) -> list[dict]:
         import torch
