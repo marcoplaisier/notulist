@@ -12,7 +12,7 @@ class Summarizer:
     def __init__(
         self,
         api_key: str = None,
-        model: str = "claude-sonnet-4-20250514",
+        model: str = "claude-sonnet-5-5",
     ):
         """Initialize summarizer with Claude API.
 
@@ -56,7 +56,7 @@ class Summarizer:
         transcript_path: Path,
         output_path: Path = None,
         prompt_path: Path = None,
-        max_tokens: int = 4096,
+        max_tokens: int = 16000,
     ) -> str:
         """Summarize meeting transcript using Claude.
 
@@ -64,7 +64,7 @@ class Summarizer:
             transcript_path: Path to transcript file
             output_path: Path to save summary (if None, auto-generated)
             prompt_path: Path to prompt file (if None, uses default)
-            max_tokens: Maximum tokens for response
+            max_tokens: Maximum tokens for response (includes thinking)
 
         Returns:
             Summary text in markdown format
@@ -85,7 +85,7 @@ class Summarizer:
         # Call Claude API
         print(f"Calling Claude API ({self.model})...")
         try:
-            message = self.client.messages.create(
+            message = self.client.beta.messages.create(
                 model=self.model,
                 max_tokens=max_tokens,
                 system=system_prompt,
@@ -95,11 +95,23 @@ class Summarizer:
                         "content": f"Here is the meeting transcript to analyze:\n\n{transcript}",
                     }
                 ],
+                # If the model's safety filter declines, the API reruns the
+                # request on a fallback model it picks.
+                betas=["server-side-fallback-2026-07-01"],
+                extra_body={"fallbacks": "default"},
             )
 
-            summary = message.content[0].text
+            if message.stop_reason == "refusal":
+                raise RuntimeError("Claude declined to summarize this transcript")
+            if message.stop_reason == "max_tokens":
+                raise RuntimeError(
+                    f"Summary was cut off at max_tokens={max_tokens}; raise it and retry"
+                )
 
-            print(f"Summary generated!")
+            # Newer models return thinking blocks before the text
+            summary = "".join(b.text for b in message.content if b.type == "text")
+
+            print("Summary generated!")
             print(f"Summary length: {len(summary)} characters")
             print(f"Tokens used: {message.usage.input_tokens} input, {message.usage.output_tokens} output")
 

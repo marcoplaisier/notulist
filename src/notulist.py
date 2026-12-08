@@ -276,8 +276,8 @@ def main():
     )
     summarize_parser.add_argument(
         "--model",
-        default="claude-sonnet-4-5-20250929",
-        help="Claude model to use (default: claude-sonnet-4-5-20250929)",
+        default="claude-sonnet-5-5",
+        help="Claude model to use (default: %(default)s)",
     )
 
     # Parse arguments
