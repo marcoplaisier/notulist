@@ -148,7 +148,7 @@ python src/notulist.py transcribe audio.wav --glossary=.glossary.txt
 - `large-v3` - ~3GB, best quality, slowest
 
 **Claude Models**:
-- `claude-sonnet-4-5-20250929` (default)
+- `claude-sonnet-5-5` (default)
 
 ### Project Structure
 
