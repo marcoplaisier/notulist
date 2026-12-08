@@ -140,6 +140,13 @@ python src/notulist.py transcribe audio.wav --glossary=.glossary.txt
 - `medium` - ~1.5GB, high quality, slower
 - `large-v3` - ~3GB, best quality, slowest
 
+**Cohere Transcribe 2.0** (local, via transformers; install with `uv sync --extra cohere`):
+- `cohere-2.0` - 2B params, ~6GB VRAM peak, more accurate than Whisper on Dutch meetings; a 71-minute meeting takes ~35s on a 3060 Ti
+- `cohere-2.0-nano` - 0.5B params, lighter, slightly less accurate
+- Uses word timestamps to build segments, so `--enable-diarization` works as with Whisper
+- Detects the language when `--language` is omitted
+- Glossaries apply corrections only: the model takes no initial prompt
+
 **Claude Models**:
 - `claude-sonnet-4-5-20250929` (default)
 
@@ -150,7 +157,8 @@ python src/notulist.py transcribe audio.wav --glossary=.glossary.txt
   /src
     notulist.py         # Main CLI entry point
     recorder.py         # Audio recording module
-    transcriber.py      # Whisper transcription
+    transcriber.py      # Transcription (Whisper or Cohere)
+    cohere_asr.py       # Cohere Transcribe 2.0 backend
     diarizer.py         # Speaker diarization (optional)
     summarizer.py       # Claude API integration
   /audio-files          # .wav recordings

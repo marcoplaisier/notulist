@@ -1,4 +1,4 @@
-"""Transcription module using faster-whisper for Notulist."""
+"""Transcription module for Notulist (faster-whisper or Cohere Transcribe)."""
 
 from pathlib import Path
 from typing import Optional
@@ -11,6 +11,8 @@ try:
 except ImportError:
     DIARIZATION_AVAILABLE = False
     Diarizer = None
+
+from cohere_asr import CohereASR
 
 try:
     from glossary import Glossary
@@ -29,6 +31,8 @@ class Transcriber:
         "small": {"size": "~460MB", "speed": "moderate", "quality": "good"},
         "medium": {"size": "~1.5GB", "speed": "slow", "quality": "high"},
         "large-v3": {"size": "~3GB", "speed": "slowest", "quality": "best"},
+        "cohere-2.0": {"size": "~4GB", "speed": "fast", "quality": "best"},
+        "cohere-2.0-nano": {"size": "~1GB", "speed": "fastest", "quality": "high"},
     }
 
     def __init__(
@@ -54,6 +58,7 @@ class Transcriber:
         self.device = device
         self.compute_type = compute_type
         self.model = None
+        self.is_cohere = model_name in CohereASR.MODELS
 
     def load_model(self) -> None:
         """Load the Whisper model (downloads on first run)."""
@@ -62,6 +67,12 @@ class Transcriber:
         print(f"  Size: {model_info['size']}")
         print(f"  Speed: {model_info['speed']}")
         print(f"  Quality: {model_info['quality']}")
+
+        if self.is_cohere:
+            self.model = CohereASR(self.model_name, device=self.device)
+            self.model.load()
+            print("Model loaded successfully.\n")
+            return
 
         try:
             self.model = WhisperModel(
@@ -119,7 +130,11 @@ class Transcriber:
             try:
                 glossary = Glossary(glossary_path)
                 initial_prompt = glossary.get_initial_prompt()
-                if initial_prompt:
+                if initial_prompt and self.is_cohere:
+                    print(f"Using glossary: {glossary_path.name} (corrections only;")
+                    print("  Cohere Transcribe does not support an initial prompt)")
+                    initial_prompt = None
+                elif initial_prompt:
                     print(f"Using glossary: {glossary_path.name}")
                     print(f"  Initial prompt: {initial_prompt[:80]}...")
             except Exception as e:
@@ -136,53 +151,59 @@ class Transcriber:
         else:
             print("Language: auto-detect")
 
-        # Transcribe (with CPU fallback on cuDNN errors)
-        try:
-            segments, info = self.model.transcribe(
-                str(audio_path),
-                language=language,
-                beam_size=5,
-                vad_filter=True,  # Voice activity detection to filter silence
-                vad_parameters=dict(min_silence_duration_ms=500),
-                initial_prompt=initial_prompt,  # Use glossary prompt if available
-            )
-        except Exception as e:
-            error_msg = str(e).lower()
-            if ("cudnn" in error_msg or "cuda" in error_msg) and self.device == "cuda":
-                print(f"\nCUDA/cuDNN error: {e}")
-                print("Falling back to CPU mode...\n")
-                self.device = "cpu"
-                self.compute_type = "int8"
-                self.model = WhisperModel(
-                    self.model_name,
-                    device=self.device,
-                    compute_type=self.compute_type,
-                )
-                print("Retrying transcription on CPU...")
+        if self.is_cohere:
+            print("Transcribing...")
+            segment_list = self.model.transcribe(audio_path, language=language)
+            for i, segment in enumerate(segment_list, 1):
+                print(f"  Segment {i}: {segment['start']:.1f}s - {segment['end']:.1f}s")
+        else:
+            # Transcribe (with CPU fallback on cuDNN errors)
+            try:
                 segments, info = self.model.transcribe(
                     str(audio_path),
                     language=language,
                     beam_size=5,
-                    vad_filter=True,
+                    vad_filter=True,  # Voice activity detection to filter silence
                     vad_parameters=dict(min_silence_duration_ms=500),
                     initial_prompt=initial_prompt,  # Use glossary prompt if available
                 )
-            else:
-                raise
+            except Exception as e:
+                error_msg = str(e).lower()
+                if ("cudnn" in error_msg or "cuda" in error_msg) and self.device == "cuda":
+                    print(f"\nCUDA/cuDNN error: {e}")
+                    print("Falling back to CPU mode...\n")
+                    self.device = "cpu"
+                    self.compute_type = "int8"
+                    self.model = WhisperModel(
+                        self.model_name,
+                        device=self.device,
+                        compute_type=self.compute_type,
+                    )
+                    print("Retrying transcription on CPU...")
+                    segments, info = self.model.transcribe(
+                        str(audio_path),
+                        language=language,
+                        beam_size=5,
+                        vad_filter=True,
+                        vad_parameters=dict(min_silence_duration_ms=500),
+                        initial_prompt=initial_prompt,  # Use glossary prompt if available
+                    )
+                else:
+                    raise
 
-        print(f"Detected language: {info.language} (probability: {info.language_probability:.2f})")
-        print("Transcribing...")
+            print(f"Detected language: {info.language} (probability: {info.language_probability:.2f})")
+            print("Transcribing...")
 
-        # Collect segments with metadata
-        segment_list = []
-        for i, segment in enumerate(segments, 1):
-            segment_data = {
-                "start": segment.start,
-                "end": segment.end,
-                "text": segment.text.strip(),
-            }
-            segment_list.append(segment_data)
-            print(f"  Segment {i}: {segment.start:.1f}s - {segment.end:.1f}s")
+            # Collect segments with metadata
+            segment_list = []
+            for i, segment in enumerate(segments, 1):
+                segment_data = {
+                    "start": segment.start,
+                    "end": segment.end,
+                    "text": segment.text.strip(),
+                }
+                segment_list.append(segment_data)
+                print(f"  Segment {i}: {segment.start:.1f}s - {segment.end:.1f}s")
 
         # Optionally perform speaker diarization
         if enable_diarization:
