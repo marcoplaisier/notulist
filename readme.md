@@ -12,7 +12,7 @@ Notulist listens to your meeting, transcribes the meeting, and then summarizes i
 ## Software
 
 - pyaudio for recording
-- faster-whisper large v3 library
+- Cohere Transcribe 2.0 (default) or faster-whisper for transcription
 - pyannote.audio for speaker diarization (optional)
 - Python Markdown for creating compliant markdown files
 
@@ -61,10 +61,10 @@ The first phase uses only commands and has no interface. The application has the
 python src/notulist.py record --device=default
 
 # Transcribe (saves to transcripts/)
-python src/notulist.py transcribe audio-files/meeting_2025-10-16.wav --model=base
+python src/notulist.py transcribe audio-files/meeting_2025-10-16.wav
 
 # Transcribe with speaker identification (requires HF_AUTH_TOKEN)
-python src/notulist.py transcribe audio-files/meeting_2025-10-16.wav --model=base --enable-diarization --num-speakers=2
+python src/notulist.py transcribe audio-files/meeting_2025-10-16.wav --enable-diarization --num-speakers=2
 
 # Transcribe with glossary corrections for improved accuracy
 python src/notulist.py transcribe audio-files/meeting_2025-10-16.wav --glossary=.glossary.txt
@@ -134,18 +134,18 @@ python src/notulist.py transcribe audio.wav --glossary=.glossary.txt
 
 ### Available Models
 
-**Whisper Models** (faster-whisper):
-- `base` - Fast, ~140MB, decent quality (recommended for PoC)
-- `small` - ~460MB, better quality, still fast
-- `medium` - ~1.5GB, high quality, slower
-- `large-v3` - ~3GB, best quality, slowest
-
-**Cohere Transcribe 2.0** (local, via transformers; install with `uv sync --extra cohere`):
+**Cohere Transcribe 2.0** (default; runs locally via transformers):
 - `cohere-2.0` - 2B params, ~6GB VRAM peak, more accurate than Whisper on Dutch meetings; a 71-minute meeting takes ~35s on a 3060 Ti
 - `cohere-2.0-nano` - 0.5B params, lighter, slightly less accurate
 - Uses word timestamps to build segments, so `--enable-diarization` works as with Whisper
 - Detects the language when `--language` is omitted
 - Glossaries apply corrections only: the model takes no initial prompt
+
+**Whisper Models** (faster-whisper):
+- `base` - Fast, ~140MB, decent quality
+- `small` - ~460MB, better quality, still fast
+- `medium` - ~1.5GB, high quality, slower
+- `large-v3` - ~3GB, best quality, slowest
 
 **Claude Models**:
 - `claude-sonnet-4-5-20250929` (default)

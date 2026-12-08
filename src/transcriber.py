@@ -37,7 +37,7 @@ class Transcriber:
 
     def __init__(
         self,
-        model_name: str = "base",
+        model_name: str = "cohere-2.0",
         device: str = "cuda",
         compute_type: str = "float16",
     ):
@@ -291,7 +291,7 @@ if __name__ == "__main__":
         sys.exit(1)
 
     audio_file = Path(sys.argv[1])
-    model_name = sys.argv[2] if len(sys.argv) > 2 else "base"
+    model_name = sys.argv[2] if len(sys.argv) > 2 else "cohere-2.0"
 
     transcriber = Transcriber(model_name=model_name)
     transcriber.transcribe(audio_file)
