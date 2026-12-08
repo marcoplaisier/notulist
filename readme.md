@@ -198,6 +198,6 @@ To get a Hugging Face token:
 
 ## Technical Details
 
-- **Audio Format**: WAV, 16kHz mono (optimal for Whisper)
+- **Audio Format**: WAV, recorded at 48 kHz mono; converted to 16 kHz mono at transcription time (the rate both Cohere and Whisper use)
 - **File Naming**: `meeting_YYYY-MM-DD_HH-MM-SS` timestamps
 - **API Keys**: Loaded from environment variables (never committed)
