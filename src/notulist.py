@@ -60,7 +60,7 @@ setup_cuda_paths()
 import argparse
 from dotenv import load_dotenv
 
-from recorder import AudioRecorder, generate_filename
+from recorder import AudioRecorder, generate_filename, wav_is_silent
 from transcriber import Transcriber
 from summarizer import Summarizer
 
@@ -109,6 +109,11 @@ def cmd_transcribe(args):
 
     if not audio_path.exists():
         print(f"Error: Audio file not found: {audio_path}")
+        sys.exit(1)
+
+    if wav_is_silent(audio_path):
+        print(f"Error: {audio_path} contains no audio (every sample is zero).")
+        print("The microphone was not delivering sound during this recording.")
         sys.exit(1)
 
     # Determine device and compute type
