@@ -1,5 +1,7 @@
 """Audio recording module for Notulist."""
 
+import array
+import math
 import pyaudio
 import wave
 from datetime import datetime
@@ -22,6 +24,46 @@ def suppress_stderr():
     finally:
         os.dup2(old_stderr, 2)
         os.close(old_stderr)
+
+
+# A microphone that is connected but not actually delivering audio produces
+# exact digital silence: every sample is 0. A real microphone, even in a quiet
+# room, always has some noise, so "all zeros" is a reliable signal.
+SILENCE_WARNING_SECONDS = 3
+
+
+def chunk_peak(data: bytes) -> int:
+    """Return the loudest absolute sample value in a chunk of 16-bit PCM."""
+    samples = array.array("h", data)
+    return max(map(abs, samples), default=0)
+
+
+def level_bar(peak: int, width: int = 20) -> str:
+    """Render a peak level as a meter on a -60..0 dBFS scale."""
+    if peak <= 0:
+        filled = 0
+    else:
+        dbfs = 20 * math.log10(peak / 32768)
+        filled = round(width * min(1.0, max(0.0, (dbfs + 60) / 60)))
+        filled = max(filled, 1)
+    return "[" + "#" * filled + " " * (width - filled) + "]"
+
+
+def wav_is_silent(path: Path, block_frames: int = 1 << 16) -> bool:
+    """Return True if a 16-bit WAV file contains only zero samples.
+
+    Files that are not 16-bit WAV are never reported as silent.
+    """
+    try:
+        with wave.open(str(path), "rb") as wf:
+            if wf.getsampwidth() != 2:
+                return False
+            while data := wf.readframes(block_frames):
+                if data.count(0) != len(data):
+                    return False
+            return True
+    except (wave.Error, EOFError):
+        return False
 
 
 class AudioRecorder:
@@ -126,15 +168,44 @@ class AudioRecorder:
             # Record
             print("Recording started...")
             duration = 0
+            heard_sound = False
+            warned_silent = False
+            second_peak = 0
+            chunks_per_second = max(1, self.sample_rate // self.chunk_size)
             try:
                 while True:
                     data = stream.read(self.chunk_size, exception_on_overflow=False)
                     self.frames.append(data)
                     duration += self.chunk_size / self.sample_rate
 
-                    # Print duration every second
-                    if len(self.frames) % (self.sample_rate // self.chunk_size) == 0:
-                        print(f"\rRecording: {int(duration)}s", end="", flush=True)
+                    peak = chunk_peak(data)
+                    second_peak = max(second_peak, peak)
+                    if peak:
+                        heard_sound = True
+
+                    if (
+                        not heard_sound
+                        and not warned_silent
+                        and duration >= SILENCE_WARNING_SECONDS
+                    ):
+                        warned_silent = True
+                        print(
+                            f"\n\n⚠  WARNING: no audio received from '{device_name}' "
+                            f"in {SILENCE_WARNING_SECONDS}s (only digital silence).\n"
+                            "   The microphone is probably not selected or is muted.\n"
+                            "   Press Ctrl+C, fix the input device, and start again.\n",
+                            flush=True,
+                        )
+
+                    # Print duration and input level every second
+                    if len(self.frames) % chunks_per_second == 0:
+                        status = "NO INPUT" if not heard_sound else ""
+                        print(
+                            f"\rRecording: {int(duration)}s {level_bar(second_peak)} {status}   ",
+                            end="",
+                            flush=True,
+                        )
+                        second_peak = 0
 
             except KeyboardInterrupt:
                 print(f"\n\nRecording stopped. Duration: {int(duration)}s")
@@ -146,6 +217,11 @@ class AudioRecorder:
             # Save to file
             self._save_wav(output_path)
             print(f"Saved to: {output_path}")
+            if not heard_sound:
+                print(
+                    "⚠  WARNING: this recording contains no audio at all; "
+                    "the microphone was not delivering sound."
+                )
 
         finally:
             p.terminate()
