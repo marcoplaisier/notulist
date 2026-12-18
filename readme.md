@@ -65,6 +65,10 @@ Small talk (holidays, weather, catching up) is left out of every note. For anyth
 
 Set `NOTULIST_NOTES_DIR` in `.env` to save new notes elsewhere. Notes from before this format stay in `meeting-notes/`, and the app shows them until a meeting gets a new note.
 
+### Deleting a meeting
+
+*Delete* on a meeting's page asks first, then deletes the recording, the transcript and the files that go with them (speaker names, timings, instructions) permanently, and moves the note to the Obsidian trash. A meeting that's recording or being processed can't be deleted.
+
 ### Who was speaking?
 
 When a summary is ready and some speakers are still called `SPEAKER_00` and so on, you get a desktop notification ("Notes ready: 3 speakers to identify"); clicking it opens the meeting. A *Who was speaking?* panel at the top of the notes shows the three longest things each unnamed speaker said, with a play button for each, and a name field that suggests names you've used in earlier meetings. Naming a speaker changes the transcript and the note at once (the label throughout, and `attendees`), without summarising again. Give two labels the same name when diarization split one person in two. *Skip* hides the panel for that meeting; *Who was speaking?* on the Transcript tab brings it back. `UNKNOWN` is left alone: it's speech diarization couldn't give to one person.

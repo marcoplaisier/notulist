@@ -118,6 +118,11 @@ fn scene_identify(s: &mut State) {
     }
 }
 
+fn scene_delete(s: &mut State) {
+    scene_meeting(s);
+    s.confirm_delete = true;
+}
+
 fn scene_busy(s: &mut State) {
     scene_meeting(s);
     if let app::Page::Meeting(stem) = s.page.clone() {
@@ -143,6 +148,7 @@ fn main() {
             ("busy", scene_busy),
             ("corrections", scene_corrections),
             ("identify", scene_identify),
+            ("delete", scene_delete),
         ],
         ..AppSpec::new("Notulist", (1100.0, 760.0), || unreachable!(), ui::view)
     };
