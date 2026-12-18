@@ -9,6 +9,7 @@ use rune_kit::{
 
 use crate::app::{Kind, Page, State, Tab, clock};
 use crate::corrections::{self, SpeakerNames};
+use crate::notes;
 
 static MIC: Icon = Icon {
     name: "notulist-mic",
@@ -231,17 +232,21 @@ fn meeting_page(s: &State, stem: &str, k: &Kit) -> El {
     };
     let summarize = {
         let stem = stem.to_owned();
-        Button::new(if m.notes { "Summarise again" } else { "Summarise" })
-            .variant(if m.transcript && !m.notes {
-                ButtonVariant::Contrast
-            } else {
-                ButtonVariant::Neutral
-            })
-            .control_size(ControlSize::Regular)
-            .disabled(busy || !m.transcript)
-            .on_press(move |s: &mut State| s.enqueue(&stem, Kind::Summarize))
-            .build(k)
-            .key("summarize")
+        Button::new(if m.notes.is_some() {
+            "Summarise again"
+        } else {
+            "Summarise"
+        })
+        .variant(if m.transcript && m.notes.is_none() {
+            ButtonVariant::Contrast
+        } else {
+            ButtonVariant::Neutral
+        })
+        .control_size(ControlSize::Regular)
+        .disabled(busy || !m.transcript)
+        .on_press(move |s: &mut State| s.enqueue(&stem, Kind::Summarize))
+        .build(k)
+        .key("summarize")
     };
     let reveal = {
         let path = s.paths.audio(stem);
@@ -340,6 +345,17 @@ fn meeting_page(s: &State, stem: &str, k: &Kit) -> El {
     if s.tab == Tab::Transcript && s.transcript.is_some() {
         page = page.child(corrections_panel(s, k));
     }
+    if s.tab == Tab::Notes
+        && s.notes.is_some()
+        && let Some(path) = &m.notes
+    {
+        let line = s
+            .notices
+            .get(stem)
+            .cloned()
+            .unwrap_or_else(|| crate::app::relative(path, &s.paths.vault()));
+        page = page.child(text(line).font(k.ty.small).color(k.c.text_muted).key("note-path"));
+    }
 
     let summarising = s
         .job
@@ -347,8 +363,10 @@ fn meeting_page(s: &State, stem: &str, k: &Kit) -> El {
         .filter(|j| j.step.stem == stem && j.step.kind == Kind::Summarize);
     let content = match s.tab {
         Tab::Notes => match (summarising, &s.notes) {
-            (Some(job), _) if !job.live.is_empty() => Markdown::new(job.live.clone()).key("notes-live").build(k),
-            (_, Some(notes)) => Markdown::new(notes.clone()).key("notes").build(k),
+            (Some(job), _) if !job.live.is_empty() => Markdown::new(notes::split_title(&job.live).1.to_owned())
+                .key("notes-live")
+                .build(k),
+            (_, Some(text)) => Markdown::new(notes::body(text).to_owned()).key("notes").build(k),
             _ if m.transcript => empty(k, "No notes yet. Summarise the transcript to write them."),
             _ => empty(k, "No notes yet. Transcribe the recording first."),
         },

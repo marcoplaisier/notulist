@@ -1,17 +1,20 @@
 //! The meeting library: every meeting is a stem such as `meeting_2026-12-17_09-58-21` with up to
-//! three files, one per stage, in the project's folders.
+//! three files, one per stage: audio and transcript in the project's folders, notes anywhere in
+//! the Obsidian vault (found by their `notulist` property).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use chrono::NaiveDateTime;
 
+use crate::notes;
+
 pub const AUDIO_DIR: &str = "audio-files";
 pub const TRANSCRIPT_DIR: &str = "transcripts";
 /// Where notes used to go, inside the project. Still read, so older meetings keep their notes.
 pub const LEGACY_NOTES_DIR: &str = "meeting-notes";
 /// Where new notes go unless `NOTULIST_NOTES_DIR` says otherwise: a folder of their own in the
-/// Obsidian vault's inbox, so re-summarising never touches notes the user has filed and edited.
+/// Obsidian vault's inbox.
 pub const DEFAULT_NOTES_DIR: &str = "~/Notes/📥 Inbox/Notulist";
 
 const STEM_PREFIX: &str = "meeting_";
@@ -25,7 +28,8 @@ pub struct Meeting {
     pub stem: String,
     pub audio: bool,
     pub transcript: bool,
-    pub notes: bool,
+    /// Where this meeting's notes are, if it has any.
+    pub notes: Option<PathBuf>,
 }
 
 impl Meeting {
@@ -51,7 +55,7 @@ impl Meeting {
     }
 
     pub fn stage(&self) -> &'static str {
-        if self.notes {
+        if self.notes.is_some() {
             "Notes ready"
         } else if self.transcript {
             "Transcribed"
@@ -104,15 +108,25 @@ impl Paths {
         self.root.join(TRANSCRIPT_DIR).join(format!("{stem}.txt"))
     }
 
-    /// Where a new summary of this meeting is written.
-    pub fn notes(&self, stem: &str) -> PathBuf {
-        self.notes_dir.join(format!("{stem}.md"))
+    /// The Obsidian vault the notes folder is in.
+    pub fn vault(&self) -> PathBuf {
+        notes::vault_root(&self.notes_dir)
     }
 
-    /// This meeting's notes: in the notes folder, or else where older versions put them.
+    /// Where notes written before notes had front matter are: named after the meeting, in the
+    /// notes folder or the project's old notes folder.
+    pub fn old_notes(&self, stem: &str) -> Option<PathBuf> {
+        [&self.notes_dir, &self.root.join(LEGACY_NOTES_DIR)]
+            .into_iter()
+            .map(|dir| dir.join(format!("{stem}.md")))
+            .find(|p| p.is_file())
+    }
+
+    /// This meeting's notes: the note in the vault that links to it, or else an older note.
     pub fn find_notes(&self, stem: &str) -> Option<PathBuf> {
-        let legacy = self.root.join(LEGACY_NOTES_DIR).join(format!("{stem}.md"));
-        [self.notes(stem), legacy].into_iter().find(|p| p.is_file())
+        notes::index(&self.vault())
+            .remove(stem)
+            .or_else(|| self.old_notes(stem))
     }
 
     pub fn prompt(&self) -> PathBuf {
@@ -131,26 +145,38 @@ impl Paths {
     /// Every meeting with at least one file, newest first.
     pub fn scan(&self) -> Vec<Meeting> {
         let mut found: BTreeMap<String, Meeting> = BTreeMap::new();
-        let mut add = |dir: &Path, ext: &str, mark: fn(&mut Meeting)| {
-            for stem in stems_in(dir, ext) {
-                let m = found.entry(stem.clone()).or_insert(Meeting {
-                    stem,
-                    audio: false,
-                    transcript: false,
-                    notes: false,
-                });
-                mark(m);
+        for stem in stems_in(&self.root.join(AUDIO_DIR), "wav") {
+            entry(&mut found, stem).audio = true;
+        }
+        for stem in stems_in(&self.root.join(TRANSCRIPT_DIR), "txt") {
+            entry(&mut found, stem).transcript = true;
+        }
+        // Older notes first, so a note in the vault that links to the meeting wins.
+        for dir in [self.root.join(LEGACY_NOTES_DIR), self.notes_dir.clone()] {
+            for stem in stems_in(&dir, "md") {
+                let path = dir.join(format!("{stem}.md"));
+                entry(&mut found, stem).notes = Some(path);
             }
-        };
-        add(&self.root.join(AUDIO_DIR), "wav", |m| m.audio = true);
-        add(&self.root.join(TRANSCRIPT_DIR), "txt", |m| m.transcript = true);
-        add(&self.root.join(LEGACY_NOTES_DIR), "md", |m| m.notes = true);
-        add(&self.notes_dir, "md", |m| m.notes = true);
+        }
+        for (stem, path) in notes::index(&self.vault()) {
+            if parse_stem(&stem).is_some() {
+                entry(&mut found, stem).notes = Some(path);
+            }
+        }
         let mut meetings: Vec<Meeting> = found.into_values().collect();
         // Timestamped stems sort by time; anything else goes to the bottom.
         meetings.sort_by(|a, b| b.started().cmp(&a.started()).then_with(|| b.stem.cmp(&a.stem)));
         meetings
     }
+}
+
+fn entry(found: &mut BTreeMap<String, Meeting>, stem: String) -> &mut Meeting {
+    found.entry(stem.clone()).or_insert(Meeting {
+        stem,
+        audio: false,
+        transcript: false,
+        notes: None,
+    })
 }
 
 /// A new stem for a recording starting at `time`, matching the CLI's file names.
@@ -198,27 +224,39 @@ mod tests {
     #[test]
     fn scan_joins_stages_by_stem_and_sorts_newest_first() {
         let root = temp_root("scan");
+        std::fs::create_dir_all(root.join(".obsidian")).unwrap();
         touch(&root, AUDIO_DIR, "meeting_2025-10-16_21-13-44.wav");
         touch(&root, AUDIO_DIR, "meeting_2026-12-17_09-58-21.wav");
         touch(&root, TRANSCRIPT_DIR, "meeting_2026-12-17_09-58-21.txt");
         touch(&root, "Inbox", "meeting_2026-12-17_09-58-21.md");
         touch(&root, "Inbox", "Standup.md");
+        std::fs::create_dir_all(root.join("Filed")).unwrap();
+        std::fs::write(
+            root.join("Filed/2026-12-18 Planning.md"),
+            "---\nnotulist: meeting_2026-12-18_10-00-00\n---\n",
+        )
+        .unwrap();
         touch(&root, LEGACY_NOTES_DIR, "meeting_2025-10-16_21-13-44.md");
         touch(&root, LEGACY_NOTES_DIR, ".gitkeep");
 
         let paths = Paths::new(&root, root.join("Inbox"));
         let meetings = paths.scan();
-        assert_eq!(meetings.len(), 2, "other notes in the inbox are not meetings");
-        assert_eq!(meetings[0].stem, "meeting_2026-12-17_09-58-21");
-        assert!(meetings[0].audio && meetings[0].transcript && meetings[0].notes);
-        assert_eq!(meetings[1].stage(), "Notes ready", "older notes are still found");
+        assert_eq!(meetings.len(), 3, "other notes in the inbox are not meetings");
         assert_eq!(
-            paths.find_notes("meeting_2026-12-17_09-58-21"),
+            meetings[0].notes,
+            Some(root.join("Filed/2026-12-18 Planning.md")),
+            "a note is found by its link, wherever it is"
+        );
+        assert_eq!(meetings[1].stem, "meeting_2026-12-17_09-58-21");
+        assert!(meetings[1].audio && meetings[1].transcript);
+        assert_eq!(
+            meetings[1].notes,
             Some(root.join("Inbox/meeting_2026-12-17_09-58-21.md"))
         );
+        assert_eq!(meetings[2].stage(), "Notes ready", "older notes are still found");
         assert_eq!(
-            paths.notes("meeting_2025-10-16_21-13-44"),
-            root.join("Inbox/meeting_2025-10-16_21-13-44.md")
+            paths.find_notes("meeting_2026-12-18_10-00-00"),
+            Some(root.join("Filed/2026-12-18 Planning.md"))
         );
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -252,7 +290,7 @@ mod tests {
             stem: "meeting_2026-12-17_09-58-21".into(),
             audio: true,
             transcript: false,
-            notes: false,
+            notes: None,
         };
         assert_eq!(m.title(), "17 Dec 2026, 09:58");
         let variant = Meeting {
