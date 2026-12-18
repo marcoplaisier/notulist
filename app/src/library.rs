@@ -143,6 +143,20 @@ impl Paths {
         self.root.join(TRANSCRIPT_DIR).join(format!("{stem}.instructions.txt"))
     }
 
+    /// The transcriber's segment timings for this meeting.
+    pub fn segments(&self, stem: &str) -> PathBuf {
+        self.root.join(TRANSCRIPT_DIR).join(format!("{stem}.segments.json"))
+    }
+
+    /// Meetings whose speaker identification was skipped.
+    pub fn identify_skipped(&self) -> PathBuf {
+        self.root.join(TRANSCRIPT_DIR).join("identify-skipped.txt")
+    }
+
+    pub fn transcript_dir(&self) -> PathBuf {
+        self.root.join(TRANSCRIPT_DIR)
+    }
+
     pub fn glossary(&self) -> PathBuf {
         self.root.join(".glossary.txt")
     }
