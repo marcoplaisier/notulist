@@ -16,9 +16,11 @@ Notulist listens to your meeting, transcribes the meeting, and then summarizes i
 - pyannote.audio for speaker diarization (optional)
 - Python Markdown for creating compliant markdown files
 
-## External services
-- Claude for summarizing and extracting data from the transcript
-- Hugging Face for speaker diarization models (optional)
+## Privacy: everything runs locally
+Recording, transcription, diarization and summarization all run on this computer; no audio, transcript or summary is sent anywhere.
+
+- Summaries come from **Qwen4** served by [Ollama](https://ollama.com) on localhost. The summarizer refuses any Ollama host that is not localhost or a loopback address, so a stray `OLLAMA_HOST` cannot send a transcript off the machine.
+- Hugging Face is used only to *download* model weights (Cohere Transcribe, pyannote); your audio is never uploaded.
 
 ### Prompt
 Analyze this meeting transcript and extract:
@@ -71,6 +73,9 @@ python src/notulist.py transcribe audio-files/meeting_2025-10-16.wav --glossary=
 
 # Summarize (saves to meeting-notes/)
 python src/notulist.py summarize transcripts/meeting_2025-10-16.txt --prompt=prompts/default_prompt.txt
+
+# Summarize with more reasoning (slower; levels: off, low, high, xhigh)
+python src/notulist.py summarize transcripts/meeting_2025-10-16.txt --think=high
 ```
 
 ### Speaker Identification (Diarization)
@@ -147,8 +152,10 @@ python src/notulist.py transcribe audio.wav --glossary=.glossary.txt
 - `medium` - ~1.5GB, high quality, slower
 - `large-v3` - ~3GB, best quality, slowest
 
-**Claude Models**:
-- `claude-sonnet-5-5` (default)
+**Summarization model** (local, via Ollama):
+- `qwen4` (default) - 35B MoE (3B active), Q4_K_M, ~18 GB with a 32k context; doesn't fit in 8 GB VRAM, so Ollama splits it ~75/25 CPU/GPU. A 45-minute meeting (43k characters) takes about 2 minutes with `--think=low`.
+- Any other pulled Ollama model works with `--model`, e.g. `qwen3.5:9b` fits entirely in VRAM and is faster, at lower quality.
+- The context window is sized per transcript (about 3 characters per token plus 16k tokens for the answer), so long meetings are never silently truncated.
 
 ### Project Structure
 
@@ -160,7 +167,7 @@ python src/notulist.py transcribe audio.wav --glossary=.glossary.txt
     transcriber.py      # Transcription (Whisper or Cohere)
     cohere_asr.py       # Cohere Transcribe 2.0 backend
     diarizer.py         # Speaker diarization (optional)
-    summarizer.py       # Claude API integration
+    summarizer.py       # Local summarization via Ollama
   /audio-files          # .wav recordings
   /transcripts          # .txt transcripts
   /meeting-notes        # .md summaries
@@ -179,13 +186,19 @@ Using uv for dependency management:
 uv sync
 ```
 
+### Local summarization model
+Install [Ollama](https://ollama.com) and pull the model:
+
+```bash
+ollama pull qwen4
+```
+
+Ollama listens on `http://127.0.0.1:11434` by default. Set `OLLAMA_HOST` only to use another local port; non-loopback hosts are refused.
+
 ### Environment Variables
-Copy `.env.example` to `.env` and add your API keys:
+Copy `.env.example` to `.env`. No API key is needed; the only setting is optional:
 
 ```
-# Required for all functionality
-ANTHROPIC_API_KEY=sk-ant-...
-
 # Optional: Required only for speaker identification
 HF_AUTH_TOKEN=your-hf-token-here
 ```
@@ -200,4 +213,4 @@ To get a Hugging Face token:
 
 - **Audio Format**: WAV, recorded at 48 kHz mono; converted to 16 kHz mono at transcription time (the rate both Cohere and Whisper use)
 - **File Naming**: `meeting_YYYY-MM-DD_HH-MM-SS` timestamps
-- **API Keys**: Loaded from environment variables (never committed)
+- **Tokens**: Loaded from environment variables (never committed)
