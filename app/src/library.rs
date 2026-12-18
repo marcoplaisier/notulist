@@ -8,7 +8,10 @@ use chrono::NaiveDateTime;
 
 pub const AUDIO_DIR: &str = "audio-files";
 pub const TRANSCRIPT_DIR: &str = "transcripts";
-pub const NOTES_DIR: &str = "meeting-notes";
+/// Where notes used to go, inside the project. Still read, so older meetings keep their notes.
+pub const LEGACY_NOTES_DIR: &str = "meeting-notes";
+/// Where new notes go unless `NOTULIST_NOTES_DIR` says otherwise: the Obsidian vault's inbox.
+pub const DEFAULT_NOTES_DIR: &str = "~/Notes/📥 Inbox";
 
 const STEM_PREFIX: &str = "meeting_";
 const STEM_TIME: &str = "%Y-%m-%d_%H-%M-%S";
@@ -57,15 +60,39 @@ impl Meeting {
     }
 }
 
-/// Where a meeting's files live, under the project root.
+/// `NOTULIST_NOTES_DIR` when set, else [`DEFAULT_NOTES_DIR`], with a leading `~` expanded.
+pub fn notes_dir_from_env() -> PathBuf {
+    let dir = std::env::var("NOTULIST_NOTES_DIR")
+        .ok()
+        .filter(|d| !d.trim().is_empty());
+    expand_home(
+        dir.as_deref().unwrap_or(DEFAULT_NOTES_DIR),
+        std::env::var_os("HOME").map(PathBuf::from),
+    )
+}
+
+fn expand_home(path: &str, home: Option<PathBuf>) -> PathBuf {
+    match (path.strip_prefix('~'), home) {
+        (Some(""), Some(home)) => home,
+        (Some(rest), Some(home)) if rest.starts_with('/') => home.join(&rest[1..]),
+        _ => PathBuf::from(path),
+    }
+}
+
+/// Where a meeting's files live: audio and transcripts under the project root, notes in the
+/// notes folder.
 #[derive(Clone, Debug)]
 pub struct Paths {
     pub root: PathBuf,
+    pub notes_dir: PathBuf,
 }
 
 impl Paths {
-    pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+    pub fn new(root: impl Into<PathBuf>, notes_dir: impl Into<PathBuf>) -> Self {
+        Self {
+            root: root.into(),
+            notes_dir: notes_dir.into(),
+        }
     }
 
     pub fn audio(&self, stem: &str) -> PathBuf {
@@ -76,8 +103,15 @@ impl Paths {
         self.root.join(TRANSCRIPT_DIR).join(format!("{stem}.txt"))
     }
 
+    /// Where a new summary of this meeting is written.
     pub fn notes(&self, stem: &str) -> PathBuf {
-        self.root.join(NOTES_DIR).join(format!("{stem}.md"))
+        self.notes_dir.join(format!("{stem}.md"))
+    }
+
+    /// This meeting's notes: in the notes folder, or else where older versions put them.
+    pub fn find_notes(&self, stem: &str) -> Option<PathBuf> {
+        let legacy = self.root.join(LEGACY_NOTES_DIR).join(format!("{stem}.md"));
+        [self.notes(stem), legacy].into_iter().find(|p| p.is_file())
     }
 
     pub fn prompt(&self) -> PathBuf {
@@ -91,8 +125,8 @@ impl Paths {
     /// Every meeting with at least one file, newest first.
     pub fn scan(&self) -> Vec<Meeting> {
         let mut found: BTreeMap<String, Meeting> = BTreeMap::new();
-        let mut add = |dir: &str, ext: &str, mark: fn(&mut Meeting)| {
-            for stem in stems_in(&self.root.join(dir), ext) {
+        let mut add = |dir: &Path, ext: &str, mark: fn(&mut Meeting)| {
+            for stem in stems_in(dir, ext) {
                 let m = found.entry(stem.clone()).or_insert(Meeting {
                     stem,
                     audio: false,
@@ -102,9 +136,10 @@ impl Paths {
                 mark(m);
             }
         };
-        add(AUDIO_DIR, "wav", |m| m.audio = true);
-        add(TRANSCRIPT_DIR, "txt", |m| m.transcript = true);
-        add(NOTES_DIR, "md", |m| m.notes = true);
+        add(&self.root.join(AUDIO_DIR), "wav", |m| m.audio = true);
+        add(&self.root.join(TRANSCRIPT_DIR), "txt", |m| m.transcript = true);
+        add(&self.root.join(LEGACY_NOTES_DIR), "md", |m| m.notes = true);
+        add(&self.notes_dir, "md", |m| m.notes = true);
         let mut meetings: Vec<Meeting> = found.into_values().collect();
         // Timestamped stems sort by time; anything else goes to the bottom.
         meetings.sort_by(|a, b| b.started().cmp(&a.started()).then_with(|| b.stem.cmp(&a.stem)));
@@ -124,7 +159,7 @@ pub fn parse_stem(stem: &str) -> Option<NaiveDateTime> {
     NaiveDateTime::parse_from_str(stamp, STEM_TIME).ok()
 }
 
-/// Stems of the files in `dir` with extension `ext`, skipping hidden files such as `.gitkeep`.
+/// Meeting stems of the files in `dir` with extension `ext`.
 fn stems_in(dir: &Path, ext: &str) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
@@ -134,7 +169,8 @@ fn stems_in(dir: &Path, ext: &str) -> Vec<String> {
         .map(|e| e.path())
         .filter(|p| p.is_file() && p.extension().is_some_and(|e| e == ext))
         .filter_map(|p| p.file_stem()?.to_str().map(str::to_owned))
-        .filter(|s| !s.starts_with('.'))
+        // Only meetings: the notes folder also holds the user's other notes.
+        .filter(|s| parse_stem(s).is_some())
         .collect()
 }
 
@@ -159,14 +195,25 @@ mod tests {
         touch(&root, AUDIO_DIR, "meeting_2025-10-16_21-13-44.wav");
         touch(&root, AUDIO_DIR, "meeting_2026-12-17_09-58-21.wav");
         touch(&root, TRANSCRIPT_DIR, "meeting_2026-12-17_09-58-21.txt");
-        touch(&root, NOTES_DIR, "meeting_2026-12-17_09-58-21.md");
-        touch(&root, NOTES_DIR, ".gitkeep");
+        touch(&root, "Inbox", "meeting_2026-12-17_09-58-21.md");
+        touch(&root, "Inbox", "Standup.md");
+        touch(&root, LEGACY_NOTES_DIR, "meeting_2025-10-16_21-13-44.md");
+        touch(&root, LEGACY_NOTES_DIR, ".gitkeep");
 
-        let meetings = Paths::new(&root).scan();
-        assert_eq!(meetings.len(), 2);
+        let paths = Paths::new(&root, root.join("Inbox"));
+        let meetings = paths.scan();
+        assert_eq!(meetings.len(), 2, "other notes in the inbox are not meetings");
         assert_eq!(meetings[0].stem, "meeting_2026-12-17_09-58-21");
         assert!(meetings[0].audio && meetings[0].transcript && meetings[0].notes);
-        assert_eq!(meetings[1].stage(), "Audio only");
+        assert_eq!(meetings[1].stage(), "Notes ready", "older notes are still found");
+        assert_eq!(
+            paths.find_notes("meeting_2026-12-17_09-58-21"),
+            Some(root.join("Inbox/meeting_2026-12-17_09-58-21.md"))
+        );
+        assert_eq!(
+            paths.notes("meeting_2025-10-16_21-13-44"),
+            root.join("Inbox/meeting_2025-10-16_21-13-44.md")
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -179,6 +226,18 @@ mod tests {
             parse_stem("meeting_2025-10-16_21-40-27")
         );
         assert!(parse_stem("notes").is_none());
+    }
+
+    #[test]
+    fn notes_dir_expands_home() {
+        let home = Some(PathBuf::from("/home/u"));
+        assert_eq!(
+            expand_home(DEFAULT_NOTES_DIR, home.clone()),
+            PathBuf::from("/home/u/Notes/📥 Inbox")
+        );
+        assert_eq!(expand_home("~", home.clone()), PathBuf::from("/home/u"));
+        assert_eq!(expand_home("/srv/notes", home.clone()), PathBuf::from("/srv/notes"));
+        assert_eq!(expand_home("~other/x", home), PathBuf::from("~other/x"));
     }
 
     #[test]

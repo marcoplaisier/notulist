@@ -2,7 +2,6 @@
 //! that transcribe and summarise.
 
 use std::collections::{HashMap, VecDeque};
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -110,8 +109,7 @@ pub struct State {
 }
 
 impl State {
-    pub fn new(root: PathBuf, handle: Option<AppHandle<State>>) -> Self {
-        let paths = Paths::new(root);
+    pub fn new(paths: Paths, handle: Option<AppHandle<State>>) -> Self {
         let meetings = paths.scan();
         Self {
             paths,
@@ -178,7 +176,10 @@ impl State {
             self.transcript = None;
             return;
         };
-        self.notes = std::fs::read_to_string(self.paths.notes(stem)).ok();
+        self.notes = self
+            .paths
+            .find_notes(stem)
+            .and_then(|p| std::fs::read_to_string(p).ok());
         self.transcript = std::fs::read_to_string(self.paths.transcript(stem)).ok();
     }
 
@@ -497,6 +498,8 @@ pub fn clock(secs: f64) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
 
     #[test]
@@ -508,7 +511,13 @@ mod tests {
 
     #[test]
     fn queueing_is_idempotent_and_cancel_clears_a_meeting() {
-        let mut s = State::new(std::env::temp_dir().join("notulist-empty"), None);
+        let mut s = State::new(
+            Paths::new(
+                std::env::temp_dir().join("notulist-empty"),
+                std::env::temp_dir().join("notulist-empty-notes"),
+            ),
+            None,
+        );
         s.enqueue("a", Kind::Transcribe);
         s.enqueue("a", Kind::Transcribe);
         s.enqueue("a", Kind::Summarize);
@@ -528,28 +537,57 @@ mod tests {
     fn end_to_end_on_a_real_recording() {
         let root = PathBuf::from(std::env::var("NOTULIST_E2E_ROOT").expect("NOTULIST_E2E_ROOT"));
         let stem = std::env::var("NOTULIST_E2E_STEM").expect("NOTULIST_E2E_STEM");
-        let paths = Paths::new(&root);
-        let opts = transcribe::Options { diarize: false, glossary: Some(paths.glossary()).filter(|g| g.is_file()) };
+        let paths = Paths::new(&root, root.join("notes"));
+        let opts = transcribe::Options {
+            diarize: false,
+            glossary: Some(paths.glossary()).filter(|g| g.is_file()),
+        };
         let mut stages = Vec::new();
-        transcribe::run(&root, &paths.audio(&stem), &opts, &transcribe::Handle::default(), |line| {
-            stages.extend(Stage::from_line(line));
-        })
+        transcribe::run(
+            &root,
+            &paths.audio(&stem),
+            &opts,
+            &transcribe::Handle::default(),
+            |line| {
+                stages.extend(Stage::from_line(line));
+            },
+        )
         .unwrap();
-        assert!(stages.contains(&Stage::Transcribing) && stages.contains(&Stage::Saved), "{stages:?}");
-        assert!(!std::fs::read_to_string(paths.transcript(&stem)).unwrap().trim().is_empty());
+        assert!(
+            stages.contains(&Stage::Transcribing) && stages.contains(&Stage::Saved),
+            "{stages:?}"
+        );
+        assert!(
+            !std::fs::read_to_string(paths.transcript(&stem))
+                .unwrap()
+                .trim()
+                .is_empty()
+        );
 
         let streamed = Arc::new(Mutex::new(String::new()));
         let statuses = Mutex::new(Vec::new());
-        summarize(&paths, &stem, &Arc::new(AtomicBool::new(false)), &streamed, |s| statuses.lock().unwrap().push(s))
-            .unwrap();
+        summarize(&paths, &stem, &Arc::new(AtomicBool::new(false)), &streamed, |s| {
+            statuses.lock().unwrap().push(s)
+        })
+        .unwrap();
         let notes = std::fs::read_to_string(paths.notes(&stem)).unwrap();
-        assert_eq!(notes.trim(), streamed.lock().unwrap().trim(), "the notes on disk are what streamed in");
+        assert_eq!(
+            notes.trim(),
+            streamed.lock().unwrap().trim(),
+            "the notes on disk are what streamed in"
+        );
         assert!(statuses.lock().unwrap().contains(&"Writing notes"));
     }
 
     #[test]
     fn a_failed_step_drops_the_rest_of_that_meeting() {
-        let mut s = State::new(std::env::temp_dir().join("notulist-empty"), None);
+        let mut s = State::new(
+            Paths::new(
+                std::env::temp_dir().join("notulist-empty"),
+                std::env::temp_dir().join("notulist-empty-notes"),
+            ),
+            None,
+        );
         s.enqueue("a", Kind::Transcribe);
         s.enqueue("a", Kind::Summarize);
         s.finished(Err("boom".into()));

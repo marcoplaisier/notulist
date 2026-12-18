@@ -1,6 +1,8 @@
+from pathlib import Path
+
 import pytest
 
-from summarizer import OUTPUT_TOKEN_BUDGET, context_size, ensure_local
+from summarizer import OUTPUT_TOKEN_BUDGET, context_size, ensure_local, notes_dir
 
 
 @pytest.mark.parametrize(
@@ -39,3 +41,15 @@ def test_context_fits_text_plus_answer():
     size = context_size(text)
     assert size >= len(text) // 3 + OUTPUT_TOKEN_BUDGET
     assert size & (size - 1) == 0
+
+
+def test_notes_go_to_the_inbox_by_default(monkeypatch):
+    monkeypatch.delenv("NOTULIST_NOTES_DIR", raising=False)
+    monkeypatch.setenv("HOME", "/home/u")
+    assert notes_dir() == Path("/home/u/Notes/📥 Inbox")
+
+
+def test_notes_dir_is_configurable(monkeypatch):
+    monkeypatch.setenv("NOTULIST_NOTES_DIR", "~/Elsewhere")
+    monkeypatch.setenv("HOME", "/home/u")
+    assert notes_dir() == Path("/home/u/Elsewhere")
