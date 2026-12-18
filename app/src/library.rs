@@ -119,6 +119,11 @@ impl Paths {
         self.root.join("prompts").join("default_prompt.txt")
     }
 
+    /// The names given to this meeting's speakers, next to its transcript.
+    pub fn speaker_names(&self, stem: &str) -> PathBuf {
+        self.root.join(TRANSCRIPT_DIR).join(format!("{stem}.speakers.json"))
+    }
+
     pub fn glossary(&self) -> PathBuf {
         self.root.join(".glossary.txt")
     }

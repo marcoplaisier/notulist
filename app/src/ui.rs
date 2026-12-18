@@ -1,6 +1,6 @@
 //! The window: a sidebar of meetings, a recording page, and a page per meeting.
 
-use rune::{Cx, El, Icon, ScrollSpec, Tx, col, el, row, text};
+use rune::{Align, Cx, El, Icon, ScrollSpec, TextEdit, Tx, col, el, row, text, text_input};
 use rune_kit::shell::{RowStatus, Sidebar, SidebarRow, SplitView, Toolbar};
 use rune_kit::{
     Button, ButtonVariant, Callout, ControlSize, Kit, Markdown, Progress, SegmentedControl, Select, SelectOption,
@@ -8,6 +8,7 @@ use rune_kit::{
 };
 
 use crate::app::{Kind, Page, State, Tab, clock};
+use crate::corrections::{self, SpeakerNames};
 
 static MIC: Icon = Icon {
     name: "notulist-mic",
@@ -336,6 +337,9 @@ fn meeting_page(s: &State, stem: &str, k: &Kit) -> El {
         .on_pick(|s: &mut State, i: usize, _: &mut Tx| s.tab = if i == 0 { Tab::Notes } else { Tab::Transcript })
         .build(k);
     page = page.child(tabs);
+    if s.tab == Tab::Transcript && s.transcript.is_some() {
+        page = page.child(corrections_panel(s, k));
+    }
 
     let summarising = s
         .job
@@ -349,7 +353,7 @@ fn meeting_page(s: &State, stem: &str, k: &Kit) -> El {
             _ => empty(k, "No notes yet. Transcribe the recording first."),
         },
         Tab::Transcript => match &s.transcript {
-            Some(t) => transcript_view(t, k),
+            Some(t) => transcript_view(t, &s.speaker_names, s.transcript_editable(), k),
             None => empty(k, "No transcript yet."),
         },
     };
@@ -370,17 +374,157 @@ fn meeting_page(s: &State, stem: &str, k: &Kit) -> El {
     )
 }
 
-fn transcript_view(t: &str, k: &Kit) -> El {
+/// A text field in the corrections panel.
+fn field(edit: &TextEdit, key: &str, placeholder: &str, k: &Kit) -> El {
+    let c = &k.c;
+    text_input(edit, k.ty.ui)
+        .key(key.to_owned())
+        .label(placeholder.to_owned())
+        .placeholder(placeholder.to_owned(), c.text_faint)
+        .color(c.text_base)
+        .align_y(Align::Center)
+        .h(32.0)
+        .px(10.0)
+        .radius(k.radius.md)
+        .fill(c.layer_01)
+        .border(1.0, c.border_base)
+}
+
+/// Speaker names and word corrections, above the transcript.
+fn corrections_panel(s: &State, k: &Kit) -> El {
+    let c = &k.c;
+    let editable = s.transcript_editable();
+    let transcript = s.transcript.as_deref().unwrap_or("");
+    let mut panel = col()
+        .key("corrections")
+        .w_full()
+        .gap(10.0)
+        .padding(12.0)
+        .radius(k.radius.md)
+        .fill(c.layer_01);
+
+    let speakers = corrections::speakers(transcript, &s.speaker_names);
+    if !speakers.is_empty() {
+        let mut list = row()
+            .w_full()
+            .gap(6.0)
+            .items_center()
+            .wrap()
+            .child(text("Speakers").font(k.ty.small_medium).color(c.text_muted).mr(4.0));
+        for who in speakers {
+            if s.renaming.as_deref() == Some(who.as_str()) {
+                let placeholder = format!("Name for {who}");
+                list = list
+                    .child(text(format!("{who} →")).font(k.ty.ui).color(c.text_muted))
+                    .child(
+                        field(&s.rename, "rename", &placeholder, k)
+                            .w(200.0)
+                            .on_edit(|s: &mut State| &mut s.rename)
+                            .on_submit(|s: &mut State, _| s.finish_rename())
+                            .on_escape(|s: &mut State, _| s.cancel_rename()),
+                    );
+            } else {
+                let name = who.clone();
+                list = list.child(
+                    Button::new(who.clone())
+                        .variant(ButtonVariant::Ghost)
+                        .disabled(!editable)
+                        .on_press(move |s: &mut State| s.start_rename(&name))
+                        .build(k)
+                        .key(format!("speaker/{who}")),
+                );
+            }
+        }
+        panel = panel.child(list);
+    }
+
+    let wrong = s.fix_wrong.text.trim();
+    let right = s.fix_right.text.trim();
+    let found = s.fix_matches();
+    let ready = editable && !wrong.is_empty() && !right.is_empty() && wrong != right;
+    let label = match (wrong.is_empty(), found) {
+        (true, _) => "Replace all".to_owned(),
+        (false, 0) if s.fix_remember => "Save for future".to_owned(),
+        (false, 0) => "Not found".to_owned(),
+        (false, n) => format!("Replace all ({n})"),
+    };
+    panel = panel.child(
+        row()
+            .w_full()
+            .gap(8.0)
+            .items_center()
+            .child(
+                field(&s.fix_wrong, "fix-wrong", "Wrong word", k)
+                    .w(200.0)
+                    .on_edit(|s: &mut State| &mut s.fix_wrong)
+                    .on_submit(|s: &mut State, _| s.correct()),
+            )
+            .child(text("→").font(k.ty.ui).color(c.text_muted))
+            .child(
+                field(&s.fix_right, "fix-right", "Right word", k)
+                    .w(200.0)
+                    .on_edit(|s: &mut State| &mut s.fix_right)
+                    .on_submit(|s: &mut State, _| s.correct()),
+            )
+            .child(
+                Button::new(label)
+                    .variant(ButtonVariant::Contrast)
+                    .disabled(!ready || (found == 0 && !s.fix_remember))
+                    .on_press(|s: &mut State| s.correct())
+                    .build(k)
+                    .key("fix-apply"),
+            )
+            .child(el().grow(1.0))
+            .child(
+                Switch::new(s.fix_remember)
+                    .label("Remember for future transcripts")
+                    .on_toggle(|s: &mut State| s.fix_remember = !s.fix_remember)
+                    .build(k)
+                    .key("fix-remember"),
+            ),
+    );
+    if let Some((note, problem)) = &s.fix_note {
+        panel = panel.child(
+            text(note.clone())
+                .key("fix-note")
+                .font(k.ty.small)
+                .color(if *problem { c.danger.fg } else { c.text_muted })
+                .wrap(),
+        );
+    }
+    panel
+}
+
+fn transcript_view(t: &str, names: &SpeakerNames, editable: bool, k: &Kit) -> El {
     let c = &k.c;
     t.lines()
         .filter(|l| !l.trim().is_empty())
         .enumerate()
         .fold(col().w_full().gap(8.0), |list, (i, line)| {
-            // Diarised lines start with "SPEAKER_00:": set the label apart from the words.
-            let el = match line.split_once(": ").filter(|(who, _)| who.starts_with("SPEAKER_")) {
+            // Diarised lines start with "SPEAKER_00:" or a name given to one: set the label apart
+            // from the words, and let a click on it rename the speaker.
+            let el = match corrections::speaker_of(line, names) {
                 Some((who, said)) => col()
                     .gap(2.0)
-                    .child(text(who.to_owned()).font(k.ty.small_medium).color(c.text_muted))
+                    .child({
+                        let label = text(who.to_owned())
+                            .font(k.ty.small_medium)
+                            .color(c.text_muted)
+                            .self_start();
+                        if editable && who != corrections::UNKNOWN_SPEAKER {
+                            let name = who.to_owned();
+                            label
+                                .role("button")
+                                .label(format!("Rename {who}"))
+                                .px(4.0)
+                                .ml(-4.0)
+                                .radius(4.0)
+                                .hover_fill(c.layer_02)
+                                .on_press(move |s: &mut State| s.start_rename(&name))
+                        } else {
+                            label
+                        }
+                    })
                     .child(
                         text(said.to_owned())
                             .font(k.ty.body)
