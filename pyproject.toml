@@ -5,7 +5,6 @@ description = "AI-powered meeting note taker"
 readme = "readme.md"
 requires-python = ">=3.11"
 dependencies = [
-    "pyaudio>=0.2.14",
     "faster-whisper>=1.0.0",
     "python-dotenv>=1.0.0",
     "pyannote-audio>=3.1.0",

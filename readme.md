@@ -11,42 +11,19 @@ Notulist listens to your meeting, transcribes the meeting, and then summarizes i
 
 ## Software
 
-- pyaudio for recording
+- Rust with [Rune](https://github.com/anomalyco/rune) for the desktop app (recording, summarising, notes)
 - Cohere Transcribe 2.0 (default) or faster-whisper for transcription
 - pyannote.audio for speaker diarization (optional)
-- Python Markdown for creating compliant markdown files
+- Qwen4 via Ollama for the summaries
 
 ## Privacy: everything runs locally
 Recording, transcription, diarization and summarization all run on this computer; no audio, transcript or summary is sent anywhere.
 
-- Summaries come from **Qwen4** served by [Ollama](https://ollama.com) on localhost. The summarizer refuses any Ollama host that is not localhost or a loopback address, so a stray `OLLAMA_HOST` cannot send a transcript off the machine.
+- Summaries come from **Qwen4** served by [Ollama](https://ollama.com) on localhost. The app refuses any Ollama host that is not localhost or a loopback address, so a stray `OLLAMA_HOST` cannot send a transcript off the machine.
 - Hugging Face is used only to *download* model weights (Cohere Transcribe, pyannote); your audio is never uploaded.
 
 ### Prompt
-Analyze this meeting transcript and extract:
-
-1. DECISIONS MADE (with who decided, if clear)
-   - Be specific about what was decided
-   - Include any conditions or caveats
-   - Flag decisions that seemed tentative vs. firm
-
-2. ACTION ITEMS
-   - Who is responsible (if mentioned)
-   - What needs to be done
-   - Any mentioned deadlines
-   - Dependencies between tasks
-
-3. OPEN QUESTIONS / UNRESOLVED
-   - Issues raised but not decided
-   - Topics deferred to future meetings
-
-4. KEY CONTEXT (brief)
-   - What problem is being solved
-   - Any important background mentioned
-
-Output in markdown. Be concise but don't lose critical details.
-Avoid generic meeting fluff ("the team discussed..."). 
-If anything is unclear, mark it with 'UNCLEAR' at the start of the sentence for human review. 
+The summary prompt is `prompts/default_prompt.txt`: an English note with a title line, then Context, Notes, Decisions, Actions and Follow-up, leaving out small talk and marking anything unclear with `UNCLEAR`.
 
 ## Desktop app
 
@@ -110,14 +87,11 @@ cargo run -- --scene meeting --snap meeting.png   # render a screen headless (de
   /transcripts
   /meeting-notes
 
-## Modular commands
-The desktop app drives these same steps; the Python commands still work on their own, and the app uses `transcribe` for transcription:
+## Transcribing from the command line
+The app runs the Python transcriber for each meeting. You can also run it yourself (it saves to `transcripts/`):
 
 ```bash
-# Record audio (saves to audio-files/)
-python src/notulist.py record --device=default
-
-# Transcribe (saves to transcripts/)
+# Transcribe
 python src/notulist.py transcribe audio-files/meeting_2025-10-16.wav
 
 # Transcribe with speaker identification (requires HF_AUTH_TOKEN)
@@ -125,12 +99,6 @@ python src/notulist.py transcribe audio-files/meeting_2025-10-16.wav --enable-di
 
 # Transcribe with glossary corrections for improved accuracy
 python src/notulist.py transcribe audio-files/meeting_2025-10-16.wav --glossary=.glossary.txt
-
-# Summarize (saves to ~/Notes/📥 Inbox/Notulist, or NOTULIST_NOTES_DIR)
-python src/notulist.py summarize transcripts/meeting_2025-10-16.txt --prompt=prompts/default_prompt.txt
-
-# Summarize with more reasoning (slower; levels: off, low, high, xhigh)
-python src/notulist.py summarize transcripts/meeting_2025-10-16.txt --think=high
 ```
 
 ### Speaker Identification (Diarization)
@@ -158,7 +126,7 @@ SPEAKER_01: I'll handle the backend.
 SPEAKER_00: Great, and I'll focus on the frontend.
 ```
 
-The summarizer will automatically use speaker labels to track who made decisions and who is responsible for action items.
+The summary uses the speaker labels, or the names you give them, to track who decided what and who owns each action.
 
 ### Glossary-Based Corrections
 
@@ -208,8 +176,7 @@ python src/notulist.py transcribe audio.wav --glossary=.glossary.txt
 - `large-v3` - ~3GB, best quality, slowest
 
 **Summarization model** (local, via Ollama):
-- `qwen4` (default) - 35B MoE (3B active), Q4_K_M, ~18 GB with a 32k context; doesn't fit in 8 GB VRAM, so Ollama splits it ~75/25 CPU/GPU. A 45-minute meeting (43k characters) takes about 2 minutes with `--think=low`.
-- Any other pulled Ollama model works with `--model`, e.g. `qwen3.5:9b` fits entirely in VRAM and is faster, at lower quality.
+- `qwen4` (default) - 35B MoE (3B active), Q4_K_M, ~18 GB with a 32k context; doesn't fit in 8 GB VRAM, so Ollama splits it ~75/25 CPU/GPU. A 45-minute meeting (43k characters) takes about 2 minutes (the app asks for low reasoning effort).
 - The context window is sized per transcript (about 3 characters per token plus 16k tokens for the answer), so long meetings are never silently truncated.
 
 ### Project Structure
@@ -221,15 +188,17 @@ python src/notulist.py transcribe audio.wav --glossary=.glossary.txt
     src/app.rs          # State: recording, job queue, worker threads
     src/ui.rs           # Sidebar, recording page, meeting page
     src/library.rs      # Meetings on disk, by file stem
+    src/notes.rs        # Notes in the Obsidian vault: front matter, finding, trash
+    src/identify.rs     # Who was speaking: samples, clips, name suggestions
+    src/corrections.rs  # Word corrections and speaker names
     src/summarize.rs    # Local Qwen4 via Ollama (loopback only)
     src/transcribe.rs   # Runs the Python transcriber
   /src
-    notulist.py         # Main CLI entry point
-    recorder.py         # Audio recording module
+    notulist.py         # CLI: transcribe
+    silence.py          # Detects recordings of digital silence
     transcriber.py      # Transcription (Whisper or Cohere)
     cohere_asr.py       # Cohere Transcribe 2.0 backend
     diarizer.py         # Speaker diarization (optional)
-    summarizer.py       # Local summarization via Ollama
   /audio-files          # .wav recordings
   /transcripts          # .txt transcripts
   /meeting-notes        # .md summaries from before the notes moved to ~/Notes/📥 Inbox/Notulist
