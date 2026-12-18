@@ -1,0 +1,16 @@
+[package]
+name = "notulist"
+version = "0.1.0"
+edition = "2024"
+description = "Native desktop app for Notulist: record, transcribe and summarise meetings locally"
+license = "MIT"
+publish = false
+
+[dependencies]
+# Rune is pre-release: pin one `dev` revision and use the same rev for every Rune crate.
+rune = { git = "https://github.com/anomalyco/rune", rev = "5580d32a551c3d494493d4fb2614943938ec3955" }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "5580d32a551c3d494493d4fb2614943938ec3955", default-features = false, features = ["markdown"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+hound = "3.5"
+serde_json = "1"
+ureq = { version = "2", default-features = false, features = ["json"] }
