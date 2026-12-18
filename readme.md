@@ -57,7 +57,7 @@ Notulist is a native desktop app built in Rust with [Rune](https://github.com/an
 - **Summarise**: streams notes from the local Qwen4 model and shows them as formatted Markdown while they're written.
 - **Browse**: every meeting appears in the sidebar, with its notes and transcript.
 
-Notes are saved to `~/Notes/📥 Inbox` (the Obsidian vault's inbox) as `meeting_<date>_<time>.md`. Set `NOTULIST_NOTES_DIR` in `.env` to save them elsewhere; the Python `summarize` command uses the same setting. Notes from before this change stay in `meeting-notes/`, and the app still shows them. A note you move out of the inbox no longer appears in the app.
+Notes are saved to `~/Notes/📥 Inbox/Notulist`, a folder of their own in the Obsidian vault's inbox, as `meeting_<date>_<time>.md`. The app owns that folder: *Summarise again* overwrites the note there, so file a note elsewhere in the vault before you edit it. Set `NOTULIST_NOTES_DIR` in `.env` to save them elsewhere; the Python `summarize` command uses the same setting. Notes from before this change stay in `meeting-notes/`, and the app still shows them. A note you move out of that folder no longer appears in the app.
 
 With *Transcribe and summarise when I stop* switched on, a recording goes straight through both steps. Only one step runs at a time, because Cohere Transcribe and Qwen4 don't fit in 8 GB of VRAM together; Qwen4 unloads as soon as a summary is done.
 
@@ -102,7 +102,7 @@ python src/notulist.py transcribe audio-files/meeting_2025-10-16.wav --enable-di
 # Transcribe with glossary corrections for improved accuracy
 python src/notulist.py transcribe audio-files/meeting_2025-10-16.wav --glossary=.glossary.txt
 
-# Summarize (saves to ~/Notes/📥 Inbox, or NOTULIST_NOTES_DIR)
+# Summarize (saves to ~/Notes/📥 Inbox/Notulist, or NOTULIST_NOTES_DIR)
 python src/notulist.py summarize transcripts/meeting_2025-10-16.txt --prompt=prompts/default_prompt.txt
 
 # Summarize with more reasoning (slower; levels: off, low, high, xhigh)
@@ -208,7 +208,7 @@ python src/notulist.py transcribe audio.wav --glossary=.glossary.txt
     summarizer.py       # Local summarization via Ollama
   /audio-files          # .wav recordings
   /transcripts          # .txt transcripts
-  /meeting-notes        # .md summaries from before the notes moved to ~/Notes/📥 Inbox
+  /meeting-notes        # .md summaries from before the notes moved to ~/Notes/📥 Inbox/Notulist
   /prompts
     default_prompt.txt  # The summarization prompt
   pyproject.toml        # uv dependency management
@@ -237,8 +237,8 @@ Ollama listens on `http://127.0.0.1:11434` by default. Set `OLLAMA_HOST` only to
 Copy `.env.example` to `.env`. No API key is needed; every setting is optional:
 
 ```
-# Where meeting notes are saved (default: ~/Notes/📥 Inbox)
-NOTULIST_NOTES_DIR=~/Notes/📥 Inbox
+# Where meeting notes are saved (default: ~/Notes/📥 Inbox/Notulist)
+NOTULIST_NOTES_DIR=~/Notes/📥 Inbox/Notulist
 
 # Required only for speaker identification
 HF_AUTH_TOKEN=your-hf-token-here

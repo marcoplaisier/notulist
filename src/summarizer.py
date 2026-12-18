@@ -15,7 +15,7 @@ from urllib.parse import urlparse
 
 DEFAULT_MODEL = "qwen4"
 DEFAULT_HOST = "http://127.0.0.1:11434"
-DEFAULT_NOTES_DIR = "~/Notes/📥 Inbox"
+DEFAULT_NOTES_DIR = "~/Notes/📥 Inbox/Notulist"
 THINK_LEVELS = ("off", "low", "high", "xhigh")
 
 # Rough size of a token in characters of Dutch/English text; errs on the
@@ -26,7 +26,7 @@ OUTPUT_TOKEN_BUDGET = 16000
 
 
 def notes_dir() -> Path:
-    """Where summaries go: NOTULIST_NOTES_DIR, else the Obsidian vault's inbox."""
+    """Where summaries go: NOTULIST_NOTES_DIR, else a Notulist folder in the Obsidian inbox."""
     return Path(os.getenv("NOTULIST_NOTES_DIR") or DEFAULT_NOTES_DIR).expanduser()
 
 

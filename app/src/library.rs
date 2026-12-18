@@ -10,8 +10,9 @@ pub const AUDIO_DIR: &str = "audio-files";
 pub const TRANSCRIPT_DIR: &str = "transcripts";
 /// Where notes used to go, inside the project. Still read, so older meetings keep their notes.
 pub const LEGACY_NOTES_DIR: &str = "meeting-notes";
-/// Where new notes go unless `NOTULIST_NOTES_DIR` says otherwise: the Obsidian vault's inbox.
-pub const DEFAULT_NOTES_DIR: &str = "~/Notes/📥 Inbox";
+/// Where new notes go unless `NOTULIST_NOTES_DIR` says otherwise: a folder of their own in the
+/// Obsidian vault's inbox, so re-summarising never touches notes the user has filed and edited.
+pub const DEFAULT_NOTES_DIR: &str = "~/Notes/📥 Inbox/Notulist";
 
 const STEM_PREFIX: &str = "meeting_";
 const STEM_TIME: &str = "%Y-%m-%d_%H-%M-%S";
@@ -233,7 +234,7 @@ mod tests {
         let home = Some(PathBuf::from("/home/u"));
         assert_eq!(
             expand_home(DEFAULT_NOTES_DIR, home.clone()),
-            PathBuf::from("/home/u/Notes/📥 Inbox")
+            PathBuf::from("/home/u/Notes/📥 Inbox/Notulist")
         );
         assert_eq!(expand_home("~", home.clone()), PathBuf::from("/home/u"));
         assert_eq!(expand_home("/srv/notes", home.clone()), PathBuf::from("/srv/notes"));
