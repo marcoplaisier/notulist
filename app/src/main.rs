@@ -16,7 +16,7 @@ use rune::{AppSpec, Tx};
 
 use crate::app::{Device, State};
 
-/// The project folder holding `audio-files/`, `transcripts/`, `meeting-notes/` and `src/`:
+/// The project folder holding `audio-files/`, `transcripts/` and `src/`:
 /// `NOTULIST_HOME` when set, else the repository this app was built in.
 fn project_root() -> PathBuf {
     std::env::var_os("NOTULIST_HOME")
@@ -26,7 +26,7 @@ fn project_root() -> PathBuf {
         .unwrap_or_else(|_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".."))
 }
 
-/// Loads `.env` (HF_AUTH_TOKEN, OLLAMA_HOST) without overriding variables already set.
+/// Loads `.env` (HF_AUTH_TOKEN, OLLAMA_HOST, NOTULIST_NOTES_DIR) without overriding variables already set.
 fn load_dotenv(root: &std::path::Path) {
     let Ok(text) = std::fs::read_to_string(root.join(".env")) else {
         return;
@@ -74,6 +74,7 @@ fn scene_busy(s: &mut State) {
 fn main() {
     let root = project_root();
     load_dotenv(&root);
+    let paths = library::Paths::new(&root, library::notes_dir_from_env());
 
     let spec = AppSpec {
         scenes: &[
@@ -86,7 +87,7 @@ fn main() {
     let app = rune::App::new(spec);
     let handle = app.handle();
     let init_handle = handle.clone();
-    app.init(move || State::new(root.clone(), Some(init_handle.clone())))
+    app.init(move || State::new(paths.clone(), Some(init_handle.clone())))
         .on_ready(move |_| {
             // Listing inputs can take a moment with PipeWire: do it off the UI thread.
             let handle = handle.clone();

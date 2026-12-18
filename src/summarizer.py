@@ -15,6 +15,7 @@ from urllib.parse import urlparse
 
 DEFAULT_MODEL = "qwen4"
 DEFAULT_HOST = "http://127.0.0.1:11434"
+DEFAULT_NOTES_DIR = "~/Notes/📥 Inbox"
 THINK_LEVELS = ("off", "low", "high", "xhigh")
 
 # Rough size of a token in characters of Dutch/English text; errs on the
@@ -22,6 +23,11 @@ THINK_LEVELS = ("off", "low", "high", "xhigh")
 CHARS_PER_TOKEN = 3
 # Room for the answer (thinking included) on top of prompt and transcript.
 OUTPUT_TOKEN_BUDGET = 16000
+
+
+def notes_dir() -> Path:
+    """Where summaries go: NOTULIST_NOTES_DIR, else the Obsidian vault's inbox."""
+    return Path(os.getenv("NOTULIST_NOTES_DIR") or DEFAULT_NOTES_DIR).expanduser()
 
 
 def ensure_local(host: str) -> str:
@@ -205,11 +211,7 @@ class Summarizer:
         Returns:
             Path for summary file
         """
-        project_root = Path(__file__).parent.parent
-        notes_dir = project_root / "meeting-notes"
-        notes_dir.mkdir(exist_ok=True)
-
-        return notes_dir / f"{transcript_path.stem}.md"
+        return notes_dir() / f"{transcript_path.stem}.md"
 
 
 if __name__ == "__main__":
