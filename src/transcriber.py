@@ -3,6 +3,7 @@
 from pathlib import Path
 from typing import Optional
 from faster_whisper import WhisperModel
+import gc
 import json
 import sys
 
@@ -61,6 +62,18 @@ class Transcriber:
         self.compute_type = compute_type
         self.model = None
         self.is_cohere = model_name in CohereASR.MODELS
+
+    def unload_model(self) -> None:
+        """Free the speech model and the GPU memory it holds; the next transcription loads it again."""
+        self.model = None
+        gc.collect()
+        try:
+            import torch
+
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        except ImportError:
+            pass
 
     def load_model(self) -> None:
         """Load the Whisper model (downloads on first run)."""
@@ -218,6 +231,8 @@ class Transcriber:
                 labeled_segments = segment_list
             else:
                 print("\nPerforming speaker diarization...")
+                # An 8 GB GPU can't hold the speech model and the diarization pipeline at once
+                self.unload_model()
                 diarizer = Diarizer(auth_token=hf_auth_token)
                 diarizer.load_pipeline(device=self.device)
                 diarization_segments = diarizer.diarize(audio_path, num_speakers=num_speakers)
