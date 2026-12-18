@@ -4,7 +4,7 @@ use rune::{Align, Cx, El, Icon, ScrollSpec, TextEdit, Tx, col, el, row, text, te
 use rune_kit::shell::{RowStatus, Sidebar, SidebarRow, SplitView, Toolbar};
 use rune_kit::{
     Button, ButtonVariant, Callout, ControlSize, Kit, Markdown, Progress, SegmentedControl, Select, SelectOption,
-    Switch,
+    Switch, TextArea,
 };
 
 use crate::app::{Kind, Page, State, Tab, clock};
@@ -199,13 +199,49 @@ fn record_page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 .key("rec-error"),
         );
     }
-    page.child(
+    page = page.child(
         Switch::new(s.auto_process)
             .label("Transcribe and summarise when I stop")
             .on_toggle(|s: &mut State| s.auto_process = !s.auto_process)
             .build(k)
             .key("auto"),
-    )
+    );
+    if s.rec.is_some() {
+        page = page.child(
+            captioned(
+                "Extra instructions for the summary",
+                instructions_field(&s.rec_instructions)
+                    .on_edit(|s: &mut State| &mut s.rec_instructions)
+                    .build(k)
+                    .key("rec-instructions"),
+                k,
+            )
+            .max_w(520.0),
+        );
+    }
+    page
+}
+
+/// `control` with a small caption above it.
+fn captioned(caption: &str, control: El, k: &Kit) -> El {
+    col()
+        .w_full()
+        .gap(6.0)
+        .child(text(caption.to_owned()).font(k.ty.small).color(k.c.text_muted))
+        .child(control)
+}
+
+/// Extra instructions for a meeting's summary, saved as they are typed.
+fn instructions_field(edit: &TextEdit) -> TextArea {
+    TextArea::new(edit)
+        .label("Extra instructions for the summary")
+        .placeholder("For example: leave out the Christmas chat at the start")
+        .auto_grow(1, 5)
+        .width(None)
+        .on_key_preview(|s: &mut State, _, _| {
+            s.save_instructions_soon();
+            false
+        })
 }
 
 // ---- A meeting ------------------------------------------------------------------------------
@@ -344,6 +380,16 @@ fn meeting_page(s: &State, stem: &str, k: &Kit) -> El {
     page = page.child(tabs);
     if s.tab == Tab::Transcript && s.transcript.is_some() {
         page = page.child(corrections_panel(s, k));
+    }
+    if s.tab == Tab::Notes && m.transcript {
+        page = page.child(captioned(
+            "Extra instructions for the summary",
+            instructions_field(&s.instructions)
+                .on_edit(|s: &mut State| &mut s.instructions)
+                .build(k)
+                .key("instructions"),
+            k,
+        ));
     }
     if s.tab == Tab::Notes
         && s.notes.is_some()

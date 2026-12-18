@@ -47,6 +47,20 @@ pub fn context_size(texts: &[&str]) -> usize {
     needed.next_power_of_two()
 }
 
+/// The system prompt with the user's instructions for one meeting added. They come last and
+/// take precedence, so they can change what the note covers; the front matter and file name are
+/// written by the app and stay out of their reach.
+pub fn with_instructions(prompt: &str, instructions: &str) -> String {
+    let instructions = instructions.trim();
+    if instructions.is_empty() {
+        return prompt.trim().to_owned();
+    }
+    format!(
+        "{}\n\nThe user gave these extra instructions for this meeting. Follow them, also where they differ from the instructions above, but still start with the Title line:\n{instructions}",
+        prompt.trim()
+    )
+}
+
 /// What the model is sending.
 pub enum Chunk<'a> {
     Thinking,
@@ -173,6 +187,16 @@ mod tests {
     fn userinfo_cannot_disguise_a_remote_host() {
         assert!(ensure_local("http://evil.example.com@127.0.0.1:11434").is_ok());
         assert!(ensure_local("http://localhost@evil.example.com").is_err());
+    }
+
+    #[test]
+    fn instructions_come_last_and_only_when_given() {
+        assert_eq!(with_instructions("Base.\n", "  "), "Base.");
+        let p = with_instructions("Base.", "Skip the Christmas chat.\n");
+        assert!(
+            p.starts_with("Base.\n\n") && p.ends_with(":\nSkip the Christmas chat."),
+            "{p}"
+        );
     }
 
     #[test]

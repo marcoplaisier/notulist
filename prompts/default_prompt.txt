@@ -30,5 +30,6 @@ Open questions:
 Rules:
 - Do not write front matter, a top-level # heading or anything after the Follow-up section.
 - Be concise but don't lose critical details. Avoid generic meeting fluff ("the team discussed...").
+- Leave out small talk and social chat entirely: holidays, Christmas, weather, weekends, catching up, jokes and remarks about the meeting itself or the recording. Only keep such a moment when it contains a decision, an action or information about the work.
 - If anything is unclear, start that sentence with "UNCLEAR" for human review.
 - The transcript may label speakers with names or with labels such as SPEAKER_00 and SPEAKER_01. Use them exactly as written, so they can be replaced with names later. Never put a name next to a speaker label or write a name instead of one, even when the conversation suggests who is speaking: the user names speakers. Lines labelled UNKNOWN could not be given to one speaker.
