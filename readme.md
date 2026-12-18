@@ -59,6 +59,15 @@ Notulist is a native desktop app built in Rust with [Rune](https://github.com/an
 
 Notes are saved to `~/Notes/📥 Inbox/Notulist`, a folder of their own in the Obsidian vault's inbox, as `meeting_<date>_<time>.md`. The app owns that folder: *Summarise again* overwrites the note there, so file a note elsewhere in the vault before you edit it. Set `NOTULIST_NOTES_DIR` in `.env` to save them elsewhere; the Python `summarize` command uses the same setting. Notes from before this change stay in `meeting-notes/`, and the app still shows them. A note you move out of that folder no longer appears in the app.
 
+### Correcting transcripts
+
+The *Transcript* tab has a correction panel above the text:
+
+- **Speaker names**: click a speaker (in the panel, or the label above any line) and type a name. Every line of that speaker changes, and the transcript file is saved. Names belong to that one meeting, because diarization numbers speakers per recording (SPEAKER_00 is a different person in the next meeting). They're kept in `transcripts/<meeting>.speakers.json` and come back if you transcribe the meeting again.
+- **Wrong words**: type the wrong word and the right one, then *Replace all*. With *Remember for future transcripts* on (the default), the correction is also saved to `.glossary.txt`, so every later transcription gets it. A correction for a word that's already in the glossary updates that entry. Matching follows the glossary rules: case-sensitive, and a single word only matches as a whole word.
+
+Corrections change the transcript, not notes already written: use *Summarise again* to update those.
+
 With *Transcribe and summarise when I stop* switched on, a recording goes straight through both steps. Only one step runs at a time, because Cohere Transcribe and Qwen4 don't fit in 8 GB of VRAM together; Qwen4 unloads as soon as a summary is done.
 
 ```bash

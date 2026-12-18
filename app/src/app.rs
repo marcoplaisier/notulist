@@ -6,9 +6,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use rune::{AppHandle, RecordFormat, Recorder, RecorderConfig, RecorderState};
+use rune::{AppHandle, RecordFormat, Recorder, RecorderConfig, RecorderState, TextEdit};
 use rune_kit::shell::PaneState;
 
+use crate::corrections::{self, SpeakerNames};
 use crate::library::{Meeting, Paths, stem_at};
 use crate::summarize::{Chunk, Summarizer};
 use crate::transcribe::{self, Stage};
@@ -90,6 +91,19 @@ pub struct State {
     /// The open meeting's notes and transcript, as on disk.
     pub notes: Option<String>,
     pub transcript: Option<String>,
+    /// The open meeting's speaker names, by diarization label.
+    pub speaker_names: SpeakerNames,
+
+    /// The correction being typed under the transcript.
+    pub fix_wrong: TextEdit,
+    pub fix_right: TextEdit,
+    /// Save corrections in the glossary, so future transcripts get them too.
+    pub fix_remember: bool,
+    /// What the last correction did, and whether it went wrong.
+    pub fix_note: Option<(String, bool)>,
+    /// The speaker being renamed, as shown, and the new name being typed.
+    pub renaming: Option<String>,
+    pub rename: TextEdit,
 
     pub devices: Vec<Device>,
     pub device: Option<String>,
@@ -119,6 +133,13 @@ impl State {
             sidebar: PaneState::new(260.0).range(200.0, 420.0),
             notes: None,
             transcript: None,
+            speaker_names: SpeakerNames::new(),
+            fix_wrong: TextEdit::new(""),
+            fix_right: TextEdit::new(""),
+            fix_remember: true,
+            fix_note: None,
+            renaming: None,
+            rename: TextEdit::new(""),
             devices: Vec::new(),
             device: None,
             device_open: false,
@@ -154,6 +175,8 @@ impl State {
     pub fn open(&mut self, stem: &str) {
         if self.page != Page::Meeting(stem.to_owned()) {
             self.page = Page::Meeting(stem.to_owned());
+            self.fix_note = None;
+            self.renaming = None;
             self.load_open_meeting();
             self.tab = if self.notes.is_none() && self.transcript.is_some() {
                 Tab::Transcript
@@ -174,8 +197,10 @@ impl State {
         let Page::Meeting(stem) = &self.page else {
             self.notes = None;
             self.transcript = None;
+            self.speaker_names.clear();
             return;
         };
+        self.speaker_names = corrections::load_names(&self.paths.speaker_names(stem));
         self.notes = self
             .paths
             .find_notes(stem)
@@ -292,6 +317,123 @@ impl State {
         self.rec.as_ref().is_some_and(|r| r.silent_for >= SILENCE_WARNING_SECS)
     }
 
+    // ---- Corrections ---------------------------------------------------------------------
+
+    /// Whether the open transcript may be changed: not while it is being transcribed again.
+    pub fn transcript_editable(&self) -> bool {
+        match &self.page {
+            Page::Meeting(stem) => self.transcript.is_some() && self.pending(stem) != Some((Kind::Transcribe, true)),
+            Page::Record => false,
+        }
+    }
+
+    /// How often the word being corrected appears in the open transcript.
+    pub fn fix_matches(&self) -> usize {
+        self.transcript
+            .as_deref()
+            .map_or(0, |t| corrections::count(t, self.fix_wrong.text.trim()))
+    }
+
+    /// Replaces the wrong word everywhere in the transcript, and saves the correction in the
+    /// glossary when asked.
+    pub fn correct(&mut self) {
+        let (wrong, right) = (
+            self.fix_wrong.text.trim().to_owned(),
+            self.fix_right.text.trim().to_owned(),
+        );
+        if wrong.is_empty() || right.is_empty() || wrong == right || !self.transcript_editable() {
+            return;
+        }
+        if self.fix_remember
+            && let Some(problem) = corrections::glossary_problem(&wrong, &right)
+        {
+            self.fix_note = Some((problem.into(), true));
+            return;
+        }
+        let Page::Meeting(stem) = self.page.clone() else { return };
+        let (text, n) = corrections::replace(self.transcript.as_deref().unwrap_or(""), &wrong, &right);
+        if n > 0
+            && let Err(e) = self.write_transcript(&stem, text)
+        {
+            self.fix_note = Some((e, true));
+            return;
+        }
+        let found = match n {
+            0 => "Not in this transcript.".to_owned(),
+            1 => "Replaced once.".to_owned(),
+            n => format!("Replaced {n} times."),
+        };
+        self.fix_note = Some(if self.fix_remember {
+            match corrections::remember(&self.paths.glossary(), &wrong, &right) {
+                Ok(()) => (format!("{found} Future transcripts will say \"{right}\" too."), false),
+                Err(e) => (format!("{found} {e}"), true),
+            }
+        } else {
+            (found, false)
+        });
+        self.fix_wrong = TextEdit::new("");
+        self.fix_right = TextEdit::new("");
+    }
+
+    pub fn start_rename(&mut self, speaker: &str) {
+        if !self.transcript_editable() || speaker == corrections::UNKNOWN_SPEAKER {
+            return;
+        }
+        let mut edit = TextEdit::new(if corrections::is_diarized_label(speaker) {
+            ""
+        } else {
+            speaker
+        });
+        edit.focused = true;
+        self.rename = edit;
+        self.renaming = Some(speaker.to_owned());
+    }
+
+    /// Gives the speaker being renamed its new name on every line, and remembers it for this
+    /// meeting.
+    pub fn finish_rename(&mut self) {
+        let Some(from) = self.renaming.take() else { return };
+        let to = self.rename.text.trim().to_owned();
+        if to.is_empty() || to == from || !self.transcript_editable() {
+            return;
+        }
+        if to.contains(':')
+            || to.contains('\n')
+            || to == corrections::UNKNOWN_SPEAKER
+            || corrections::is_diarized_label(&to)
+        {
+            self.fix_note = Some((
+                "A speaker's name can't contain a colon or look like a speaker label.".into(),
+                true,
+            ));
+            return;
+        }
+        let Page::Meeting(stem) = self.page.clone() else { return };
+        let text = corrections::rename_speaker(self.transcript.as_deref().unwrap_or(""), &from, &to);
+        let mut names = self.speaker_names.clone();
+        corrections::record_rename(&mut names, &from, &to);
+        let saved = corrections::save_names(&self.paths.speaker_names(&stem), &names)
+            .and_then(|()| self.write_transcript(&stem, text));
+        self.fix_note = match saved {
+            Ok(()) => {
+                self.speaker_names = names;
+                Some((format!("{from} is now {to}, throughout this transcript."), false))
+            }
+            Err(e) => Some((e, true)),
+        };
+    }
+
+    pub fn cancel_rename(&mut self) {
+        self.renaming = None;
+    }
+
+    fn write_transcript(&mut self, stem: &str, text: String) -> Result<(), String> {
+        let path = self.paths.transcript(stem);
+        std::fs::write(&path, &text).map_err(|e| format!("Could not save the transcript ({}): {e}", path.display()))?;
+        self.transcript = Some(text);
+        Ok(())
+    }
+
     // ---- Jobs ----------------------------------------------------------------------------
 
     pub fn enqueue(&mut self, stem: &str, kind: Kind) {
@@ -359,7 +501,8 @@ impl State {
                         if let Some(stage) = Stage::from_line(line) {
                             h.update(move |s, _| s.set_status(stage.label()));
                         }
-                    });
+                    })
+                    .and_then(|()| restore_speaker_names(&paths, &stem));
                     handle.update(move |s, _| s.finished(result));
                 })
             }
@@ -441,6 +584,18 @@ impl State {
         }
         rec || job
     }
+}
+
+/// Gives a new transcript the speaker names chosen for this meeting before. Runs off the UI thread.
+fn restore_speaker_names(paths: &Paths, stem: &str) -> Result<(), String> {
+    let names = corrections::load_names(&paths.speaker_names(stem));
+    if names.is_empty() {
+        return Ok(());
+    }
+    let path = paths.transcript(stem);
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("Could not read the new transcript: {e}"))?;
+    std::fs::write(&path, corrections::apply_names(&text, &names))
+        .map_err(|e| format!("Could not name the speakers in the new transcript: {e}"))
 }
 
 /// Summarises one meeting's transcript into its notes file. Runs off the UI thread.
@@ -577,6 +732,60 @@ mod tests {
             "the notes on disk are what streamed in"
         );
         assert!(statuses.lock().unwrap().contains(&"Writing notes"));
+    }
+
+    #[test]
+    fn corrections_and_speaker_names_reach_the_files() {
+        let root = std::env::temp_dir().join(format!("notulist-fix-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let paths = Paths::new(&root, root.join("notes"));
+        let stem = "meeting_2026-12-18_10-00-00";
+        std::fs::create_dir_all(root.join("transcripts")).unwrap();
+        std::fs::write(
+            paths.transcript(stem),
+            "SPEAKER_00: Dias is traag.\nSPEAKER_01: Ja, Dias.\n",
+        )
+        .unwrap();
+        std::fs::write(paths.glossary(), "# Glossary\n").unwrap();
+
+        let mut s = State::new(paths.clone(), None);
+        s.open(stem);
+        s.fix_wrong = TextEdit::new("Dias");
+        s.fix_right = TextEdit::new("DIAS");
+        assert_eq!(s.fix_matches(), 2);
+        s.correct();
+        assert_eq!(
+            std::fs::read_to_string(paths.transcript(stem)).unwrap(),
+            "SPEAKER_00: DIAS is traag.\nSPEAKER_01: Ja, DIAS.\n"
+        );
+        assert!(
+            std::fs::read_to_string(paths.glossary())
+                .unwrap()
+                .contains("Dias -> DIAS")
+        );
+
+        s.start_rename("SPEAKER_00");
+        s.rename = TextEdit::new("Marco");
+        s.finish_rename();
+        assert_eq!(
+            std::fs::read_to_string(paths.transcript(stem)).unwrap(),
+            "Marco: DIAS is traag.\nSPEAKER_01: Ja, DIAS.\n"
+        );
+
+        // Transcribing the meeting again brings back diarization's labels; the names return.
+        std::fs::write(paths.transcript(stem), "SPEAKER_00: Opnieuw.\n").unwrap();
+        restore_speaker_names(&paths, stem).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(paths.transcript(stem)).unwrap(),
+            "Marco: Opnieuw.\n"
+        );
+
+        // A colon would make the name unreadable as a speaker label.
+        s.start_rename("SPEAKER_01");
+        s.rename = TextEdit::new("Ann: boss");
+        s.finish_rename();
+        assert!(s.fix_note.as_ref().is_some_and(|(_, problem)| *problem));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

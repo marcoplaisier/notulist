@@ -5,6 +5,7 @@
 //! `cargo run -- --snap target/record.png` or `cargo run -- --scene meeting --snap target/meeting.png`.
 
 mod app;
+mod corrections;
 mod library;
 mod summarize;
 mod transcribe;
@@ -64,6 +65,28 @@ fn scene_transcript(s: &mut State) {
     s.tab = app::Tab::Transcript;
 }
 
+/// A diarized transcript with a speaker being renamed and a correction typed in (nothing saved).
+fn scene_corrections(s: &mut State) {
+    s.detach();
+    let stem = s
+        .meetings
+        .iter()
+        .find(|m| {
+            m.transcript && std::fs::read_to_string(s.paths.transcript(&m.stem)).is_ok_and(|t| t.contains("SPEAKER_0"))
+        })
+        .map(|m| m.stem.clone());
+    if let Some(stem) = stem {
+        s.open(&stem);
+        s.tab = app::Tab::Transcript;
+        if let Some(first) = corrections::speakers(s.transcript.as_deref().unwrap_or(""), &s.speaker_names).first() {
+            s.start_rename(&first.clone());
+            s.rename = rune::TextEdit::new("Marco");
+        }
+        s.fix_wrong = rune::TextEdit::new("Dias");
+        s.fix_right = rune::TextEdit::new("DIAS");
+    }
+}
+
 fn scene_busy(s: &mut State) {
     scene_meeting(s);
     if let app::Page::Meeting(stem) = s.page.clone() {
@@ -86,6 +109,7 @@ fn main() {
             ("meeting", scene_meeting),
             ("transcript", scene_transcript),
             ("busy", scene_busy),
+            ("corrections", scene_corrections),
         ],
         ..AppSpec::new("Notulist", (1100.0, 760.0), || unreachable!(), ui::view)
     };
