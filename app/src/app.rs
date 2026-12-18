@@ -146,7 +146,7 @@ impl State {
             rec: None,
             rec_error: None,
             auto_process: true,
-            diarize: false,
+            diarize: true,
             queue: VecDeque::new(),
             job: None,
             errors: HashMap::new(),

@@ -63,7 +63,7 @@ Notes are saved to `~/Notes/📥 Inbox/Notulist`, a folder of their own in the O
 
 The *Transcript* tab has a correction panel above the text:
 
-- **Speaker names**: click a speaker (in the panel, or the label above any line) and type a name. Every line of that speaker changes, and the transcript file is saved. Names belong to that one meeting, because diarization numbers speakers per recording (SPEAKER_00 is a different person in the next meeting). They're kept in `transcripts/<meeting>.speakers.json` and come back if you transcribe the meeting again.
+- **Speaker names**: click a speaker (in the panel, or the label above any line) and type a name. Every line of that speaker changes, and the transcript file is saved. Names belong to that one meeting, because diarization numbers speakers per recording (SPEAKER_00 is a different person in the next meeting). They're kept in `transcripts/<meeting>.speakers.json` and come back if you transcribe the meeting again. *Identify speakers* is on by default; each transcription also saves its segment timings in `transcripts/<meeting>.segments.json`, so the app can play what a speaker said.
 - **Wrong words**: type the wrong word and the right one, then *Replace all*. With *Remember for future transcripts* on (the default), the correction is also saved to `.glossary.txt`, so every later transcription gets it. A correction for a word that's already in the glossary updates that entry. Matching follows the glossary rules: case-sensitive, and a single word only matches as a whole word.
 
 Corrections change the transcript, not notes already written: use *Summarise again* to update those.

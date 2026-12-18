@@ -76,11 +76,12 @@ class Glossary:
         # But a list of names also helps guide transcription
         return ", ".join(self.names[:20])  # Limit to avoid token limit
 
-    def apply_corrections(self, text: str) -> str:
+    def apply_corrections(self, text: str, verbose: bool = True) -> str:
         """Apply corrections to transcribed text.
 
         Args:
             text: Original transcription
+            verbose: Print which corrections were applied
 
         Returns:
             Corrected text
@@ -109,7 +110,7 @@ class Glossary:
                 corrected = re.sub(pattern, correct, corrected)
                 corrections_applied.append(f"{wrong} -> {correct} ({before_count}x)")
 
-        if corrections_applied:
+        if corrections_applied and verbose:
             print(f"Applied {len(corrections_applied)} corrections:")
             for correction in corrections_applied[:10]:  # Show first 10
                 print(f"  - {correction}")
