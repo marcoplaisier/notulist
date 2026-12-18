@@ -2,6 +2,7 @@
 //! that transcribe and summarise.
 
 use std::collections::{HashMap, VecDeque};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -10,7 +11,8 @@ use rune::{AppHandle, RecordFormat, Recorder, RecorderConfig, RecorderState, Tex
 use rune_kit::shell::PaneState;
 
 use crate::corrections::{self, SpeakerNames};
-use crate::library::{Meeting, Paths, stem_at};
+use crate::library::{Meeting, Paths, parse_stem, stem_at};
+use crate::notes;
 use crate::summarize::{Chunk, Summarizer};
 use crate::transcribe::{self, Stage};
 
@@ -117,6 +119,8 @@ pub struct State {
     pub queue: VecDeque<Step>,
     pub job: Option<Job>,
     pub errors: HashMap<String, String>,
+    /// What the last summary of a meeting did with its note, by stem.
+    pub notices: HashMap<String, String>,
 
     handle: Option<AppHandle<State>>,
     ticking: Arc<AtomicBool>,
@@ -150,6 +154,7 @@ impl State {
             queue: VecDeque::new(),
             job: None,
             errors: HashMap::new(),
+            notices: HashMap::new(),
             handle,
             ticking: Arc::new(AtomicBool::new(false)),
         }
@@ -201,10 +206,13 @@ impl State {
             return;
         };
         self.speaker_names = corrections::load_names(&self.paths.speaker_names(stem));
-        self.notes = self
-            .paths
-            .find_notes(stem)
-            .and_then(|p| std::fs::read_to_string(p).ok());
+        let path = match self.meetings.iter().find(|m| &m.stem == stem) {
+            // Filed or renamed since the last scan: look again.
+            Some(m) if m.notes.as_ref().is_some_and(|p| !p.is_file()) => self.paths.find_notes(stem),
+            Some(m) => m.notes.clone(),
+            None => None,
+        };
+        self.notes = path.and_then(|p| std::fs::read_to_string(p).ok());
         self.transcript = std::fs::read_to_string(self.paths.transcript(stem)).ok();
     }
 
@@ -514,7 +522,12 @@ impl State {
                     let result = summarize(&paths, &stem, &cancel, &streamed, move |status| {
                         h.update(move |s, _| s.set_status(status));
                     });
-                    handle.update(move |s, _| s.finished(result));
+                    handle.update(move |s, _| {
+                        if let Ok(notice) = &result {
+                            s.notices.insert(stem, notice.clone());
+                        }
+                        s.finished(result.map(drop));
+                    });
                 })
             }
         };
@@ -605,7 +618,7 @@ fn summarize(
     cancel: &Arc<AtomicBool>,
     streamed: &Arc<Mutex<String>>,
     status: impl Fn(&'static str),
-) -> Result<(), String> {
+) -> Result<String, String> {
     let transcript =
         std::fs::read_to_string(paths.transcript(stem)).map_err(|e| format!("No transcript to summarise: {e}"))?;
     let prompt = std::fs::read_to_string(paths.prompt())
@@ -626,11 +639,64 @@ fn summarize(
             status(next);
         }
     })?;
-    let path = paths.notes(stem);
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
+    save_notes(paths, stem, &summary)
+}
+
+/// Writes the model's answer as this meeting's note, and says what happened to an earlier
+/// version. A note already in the vault keeps its place, file name and the front matter the user
+/// filled in; its previous version goes to the vault's trash, as does a note in the old format.
+fn save_notes(paths: &Paths, stem: &str, answer: &str) -> Result<String, String> {
+    let (title, body) = notes::split_title(answer);
+    let names = corrections::load_names(&paths.speaker_names(stem));
+    let mut attendees: Vec<String> = Vec::new();
+    for name in names.values() {
+        if !attendees.contains(name) {
+            attendees.push(name.clone());
+        }
     }
-    std::fs::write(&path, summary).map_err(|e| format!("Could not save {}: {e}", path.display()))
+    let fields = notes::Fields {
+        stem,
+        date: parse_stem(stem),
+        attendees: &attendees,
+    };
+    let vault = paths.vault();
+    let existing = notes::index(&vault).remove(stem);
+    let (path, front, previous) = match existing {
+        Some(path) => {
+            let old = std::fs::read_to_string(&path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
+            let front = notes::split_front_matter(&old).map_or_else(
+                || notes::new_front_matter(&fields),
+                |(front, _)| notes::merge_front_matter(front, &fields),
+            );
+            (path.clone(), front, Some(path))
+        }
+        None => {
+            let path = notes::new_note_path(&paths.notes_dir, parse_stem(stem), title.as_deref());
+            // An old-format note in the notes folder is replaced; the project's archive is not.
+            let old = Some(paths.notes_dir.join(format!("{stem}.md"))).filter(|p| p.is_file());
+            (path, notes::new_front_matter(&fields), old)
+        }
+    };
+    let dir = path.parent().unwrap_or(&paths.notes_dir);
+    std::fs::create_dir_all(dir).map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
+    // Write next to the note first, so a failure never leaves the meeting without one.
+    let draft = dir.join(format!(".{stem}.notulist-draft"));
+    std::fs::write(&draft, notes::compose(&front, body)).map_err(|e| format!("Could not save the notes: {e}"))?;
+    let mut notice = format!("Saved as {}", relative(&path, &vault));
+    if let Some(old) = previous {
+        notes::trash(&vault, &old).map_err(|e| {
+            let _ = std::fs::remove_file(&draft);
+            format!("Could not move the previous notes to the trash: {e}")
+        })?;
+        notice.push_str(". The previous version is in the Obsidian trash.");
+    }
+    std::fs::rename(&draft, &path).map_err(|e| format!("Could not save {}: {e}", path.display()))?;
+    Ok(notice)
+}
+
+/// `path` as shown to the user: relative to the vault when inside it.
+pub fn relative(path: &Path, vault: &Path) -> String {
+    path.strip_prefix(vault).unwrap_or(path).display().to_string()
 }
 
 fn capitalize(s: &str) -> String {
@@ -725,13 +791,71 @@ mod tests {
             statuses.lock().unwrap().push(s)
         })
         .unwrap();
-        let notes = std::fs::read_to_string(paths.notes(&stem)).unwrap();
+        let notes = std::fs::read_to_string(paths.find_notes(&stem).unwrap()).unwrap();
         assert_eq!(
-            notes.trim(),
-            streamed.lock().unwrap().trim(),
+            notes::body(&notes).trim(),
+            notes::split_title(&streamed.lock().unwrap()).1.trim(),
             "the notes on disk are what streamed in"
         );
         assert!(statuses.lock().unwrap().contains(&"Writing notes"));
+    }
+
+    #[test]
+    fn notes_are_written_to_the_vault_and_replaced_safely() {
+        let vault = std::env::temp_dir().join(format!("notulist-vault-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&vault);
+        std::fs::create_dir_all(vault.join(".obsidian")).unwrap();
+        let paths = Paths::new(vault.join("project"), vault.join("Inbox/Notulist"));
+        let stem = "meeting_2026-12-17_09-58-21";
+        std::fs::create_dir_all(&paths.notes_dir).unwrap();
+        let old_format = paths.notes_dir.join(format!("{stem}.md"));
+        std::fs::write(&old_format, "# Old summary").unwrap();
+        std::fs::create_dir_all(paths.root.join("transcripts")).unwrap();
+        corrections::save_names(
+            &paths.speaker_names(stem),
+            &[("SPEAKER_00".to_owned(), "Marco".to_owned())].into(),
+        )
+        .unwrap();
+
+        let notice = save_notes(&paths, stem, "Title: DIAS: next steps\n\n## Context\nFirst.").unwrap();
+        let note = paths.notes_dir.join("2026-12-17 DIAS- next steps.md");
+        assert_eq!(
+            notice,
+            "Saved as Inbox/Notulist/2026-12-17 DIAS- next steps.md. The previous version is in the Obsidian trash."
+        );
+        let text = std::fs::read_to_string(&note).unwrap();
+        assert!(
+            text.starts_with("---\nDate: 2026-12-17\ntype: meeting\nattendees:\n  - Marco\n"),
+            "{text}"
+        );
+        assert!(text.ends_with("---\n\n## Context\nFirst.\n"), "{text}");
+        assert!(!old_format.exists() && vault.join(format!(".trash/{stem}.md")).is_file());
+
+        // The user files and edits the note; summarising again keeps both.
+        let filed = vault.join("Meeting Notes/DIAS planning.md");
+        std::fs::create_dir_all(filed.parent().unwrap()).unwrap();
+        std::fs::write(&filed, text.replace("project:\n", "project: \"[[DIAS]]\"\n")).unwrap();
+        std::fs::remove_file(&note).unwrap();
+        let notice = save_notes(&paths, stem, "Title: Something else\n## Context\nSecond.").unwrap();
+        assert!(
+            notice.starts_with("Saved as Meeting Notes/DIAS planning.md."),
+            "{notice}"
+        );
+        let text = std::fs::read_to_string(&filed).unwrap();
+        assert!(
+            text.contains("project: \"[[DIAS]]\"\n") && text.contains("## Context\nSecond."),
+            "{text}"
+        );
+        assert!(
+            vault.join(".trash/DIAS planning.md").is_file(),
+            "the previous version is kept"
+        );
+        assert_eq!(
+            std::fs::read_dir(&paths.notes_dir).unwrap().count(),
+            0,
+            "no stray drafts"
+        );
+        std::fs::remove_dir_all(vault).unwrap();
     }
 
     #[test]

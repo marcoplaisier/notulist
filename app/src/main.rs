@@ -7,6 +7,7 @@
 mod app;
 mod corrections;
 mod library;
+mod notes;
 mod summarize;
 mod transcribe;
 mod ui;
@@ -52,7 +53,7 @@ fn scene_meeting(s: &mut State) {
     let stem = s
         .meetings
         .iter()
-        .find(|m| m.notes)
+        .find(|m| m.notes.is_some())
         .or(s.meetings.first())
         .map(|m| m.stem.clone());
     if let Some(stem) = stem {

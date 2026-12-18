@@ -57,7 +57,11 @@ Notulist is a native desktop app built in Rust with [Rune](https://github.com/an
 - **Summarise**: streams notes from the local Qwen4 model and shows them as formatted Markdown while they're written.
 - **Browse**: every meeting appears in the sidebar, with its notes and transcript.
 
-Notes are saved to `~/Notes/📥 Inbox/Notulist`, a folder of their own in the Obsidian vault's inbox, as `meeting_<date>_<time>.md`. The app owns that folder: *Summarise again* overwrites the note there, so file a note elsewhere in the vault before you edit it. Set `NOTULIST_NOTES_DIR` in `.env` to save them elsewhere; the Python `summarize` command uses the same setting. Notes from before this change stay in `meeting-notes/`, and the app still shows them. A note you move out of that folder no longer appears in the app.
+Notes are written in English in the vault's meeting format, so you can file one without reshaping it. Each note is saved to `~/Notes/📥 Inbox/Notulist` as `<date> <title>.md`, with a title Qwen suggests. Notulist writes the front matter itself: `Date`, `type: meeting`, `attendees` (only the speaker names you've given), `tags`, empty `project` and `locatie` fields, and a `notulist` property that links the note to its recording. Qwen writes only the body: Context, Notes, Decisions, Actions and Follow-up.
+
+The app finds a note anywhere in the vault by its `notulist` property, so you can rename it and move it to `Meeting Notes/` or anywhere else. *Summarise again* first moves the previous version to the vault's trash (`~/Notes/.trash`). For a note you've filed, it keeps the place, the file name and the front matter you filled in (`project`, `locatie`, extra tags), and replaces only the body. Notulist never touches the vault's Git repository.
+
+Set `NOTULIST_NOTES_DIR` in `.env` to save new notes elsewhere. Notes from before this format stay in `meeting-notes/`, and the app shows them until a meeting gets a new note.
 
 ### Correcting transcripts
 
