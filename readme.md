@@ -61,6 +61,8 @@ Notes are written in English in the vault's meeting format, so you can file one 
 
 The app finds a note anywhere in the vault by its `notulist` property, so you can rename it and move it to `Meeting Notes/` or anywhere else. *Summarise again* first moves the previous version to the vault's trash (`~/Notes/.trash`). For a note you've filed, it keeps the place, the file name and the front matter you filled in (`project`, `locatie`, extra tags), and replaces only the body. Notulist never touches the vault's Git repository.
 
+Small talk (holidays, weather, catching up) is left out of every note. For anything else you want done differently in one meeting, type it in *Extra instructions for the summary*, on the meeting's Notes tab or on the recording page while you record: "Focus on the MuleSoft decisions", "Jan is Jan de Vries from CJIB". The instructions are saved with the meeting (`transcripts/<meeting>.instructions.txt`), used by every summary of it, and win over the standard prompt; they can't change the front matter or the file name.
+
 Set `NOTULIST_NOTES_DIR` in `.env` to save new notes elsewhere. Notes from before this format stay in `meeting-notes/`, and the app shows them until a meeting gets a new note.
 
 ### Correcting transcripts

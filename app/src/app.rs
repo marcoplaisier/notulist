@@ -13,7 +13,7 @@ use rune_kit::shell::PaneState;
 use crate::corrections::{self, SpeakerNames};
 use crate::library::{Meeting, Paths, parse_stem, stem_at};
 use crate::notes;
-use crate::summarize::{Chunk, Summarizer};
+use crate::summarize::{self, Chunk, Summarizer};
 use crate::transcribe::{self, Stage};
 
 /// The CLI's recording format: 48 kHz mono 16-bit WAV.
@@ -106,6 +106,9 @@ pub struct State {
     /// The speaker being renamed, as shown, and the new name being typed.
     pub renaming: Option<String>,
     pub rename: TextEdit,
+    /// Extra instructions for the open meeting's summary, and for the meeting being recorded.
+    pub instructions: TextEdit,
+    pub rec_instructions: TextEdit,
 
     pub devices: Vec<Device>,
     pub device: Option<String>,
@@ -144,6 +147,8 @@ impl State {
             fix_note: None,
             renaming: None,
             rename: TextEdit::new(""),
+            instructions: TextEdit::new(""),
+            rec_instructions: TextEdit::new(""),
             devices: Vec::new(),
             device: None,
             device_open: false,
@@ -179,7 +184,13 @@ impl State {
 
     pub fn open(&mut self, stem: &str) {
         if self.page != Page::Meeting(stem.to_owned()) {
+            self.save_instructions();
             self.page = Page::Meeting(stem.to_owned());
+            self.instructions = TextEdit::new(
+                std::fs::read_to_string(self.paths.instructions(stem))
+                    .unwrap_or_default()
+                    .trim_end(),
+            );
             self.fix_note = None;
             self.renaming = None;
             self.load_open_meeting();
@@ -214,6 +225,32 @@ impl State {
         };
         self.notes = path.and_then(|p| std::fs::read_to_string(p).ok());
         self.transcript = std::fs::read_to_string(self.paths.transcript(stem)).ok();
+    }
+
+    // ---- Instructions --------------------------------------------------------------------
+
+    /// Saves the open meeting's instructions once the edit being typed has landed: text fields
+    /// report keys before they change the text.
+    pub fn save_instructions_soon(&self) {
+        if let Some(h) = &self.handle {
+            h.update(|s, _| {
+                s.save_instructions();
+                s.save_rec_instructions();
+            });
+        }
+    }
+
+    /// Writes the open meeting's instructions, or removes the file when there are none.
+    pub fn save_instructions(&self) {
+        if let Page::Meeting(stem) = &self.page {
+            write_instructions(&self.paths.instructions(stem), &self.instructions.text);
+        }
+    }
+
+    fn save_rec_instructions(&self) {
+        if let Some(rec) = &self.rec {
+            write_instructions(&self.paths.instructions(&rec.stem), &self.rec_instructions.text);
+        }
     }
 
     // ---- Recording -----------------------------------------------------------------------
@@ -270,6 +307,8 @@ impl State {
     }
 
     pub fn stop_recording(&mut self) {
+        self.save_rec_instructions();
+        self.rec_instructions = TextEdit::new("");
         let Some(rec) = self.rec.take() else { return };
         match rec.recorder.stop() {
             Ok(recording) => self.recorded(&rec.stem, &recording.path),
@@ -445,6 +484,9 @@ impl State {
     // ---- Jobs ----------------------------------------------------------------------------
 
     pub fn enqueue(&mut self, stem: &str, kind: Kind) {
+        if kind == Kind::Summarize {
+            self.save_instructions();
+        }
         let step = Step {
             stem: stem.to_owned(),
             kind,
@@ -599,6 +641,18 @@ impl State {
     }
 }
 
+fn write_instructions(path: &Path, text: &str) {
+    let text = text.trim();
+    if text.is_empty() {
+        let _ = std::fs::remove_file(path);
+    } else {
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(path, format!("{text}\n"));
+    }
+}
+
 /// Gives a new transcript the speaker names chosen for this meeting before. Runs off the UI thread.
 fn restore_speaker_names(paths: &Paths, stem: &str) -> Result<(), String> {
     let names = corrections::load_names(&paths.speaker_names(stem));
@@ -623,6 +677,8 @@ fn summarize(
         std::fs::read_to_string(paths.transcript(stem)).map_err(|e| format!("No transcript to summarise: {e}"))?;
     let prompt = std::fs::read_to_string(paths.prompt())
         .map_err(|e| format!("Prompt file missing ({}): {e}", paths.prompt().display()))?;
+    let instructions = std::fs::read_to_string(paths.instructions(stem)).unwrap_or_default();
+    let prompt = summarize::with_instructions(&prompt, &instructions);
     let summarizer = Summarizer::from_env()?;
     status("Loading Qwen4");
     let mut phase = "";
@@ -856,6 +912,32 @@ mod tests {
             "no stray drafts"
         );
         std::fs::remove_dir_all(vault).unwrap();
+    }
+
+    #[test]
+    fn instructions_are_kept_per_meeting() {
+        let root = std::env::temp_dir().join(format!("notulist-instr-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let paths = Paths::new(&root, root.join("notes"));
+        let mut s = State::new(paths.clone(), None);
+        s.open("meeting_a");
+        s.instructions = TextEdit::new("Skip the Christmas chat");
+        s.open("meeting_b");
+        assert_eq!(s.instructions.text, "", "each meeting has its own");
+        assert_eq!(
+            std::fs::read_to_string(paths.instructions("meeting_a")).unwrap(),
+            "Skip the Christmas chat\n",
+            "switching away saves them"
+        );
+        s.open("meeting_a");
+        assert_eq!(s.instructions.text, "Skip the Christmas chat");
+        s.instructions = TextEdit::new("  ");
+        s.enqueue("meeting_a", Kind::Summarize);
+        assert!(
+            !paths.instructions("meeting_a").exists(),
+            "cleared instructions leave no file"
+        );
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

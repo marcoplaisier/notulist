@@ -138,6 +138,11 @@ impl Paths {
         self.root.join(TRANSCRIPT_DIR).join(format!("{stem}.speakers.json"))
     }
 
+    /// Extra instructions for this meeting's summary, next to its transcript.
+    pub fn instructions(&self, stem: &str) -> PathBuf {
+        self.root.join(TRANSCRIPT_DIR).join(format!("{stem}.instructions.txt"))
+    }
+
     pub fn glossary(&self) -> PathBuf {
         self.root.join(".glossary.txt")
     }
