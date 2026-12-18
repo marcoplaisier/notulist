@@ -39,10 +39,10 @@ uv.lock
 *.swo
 *~
 
-# Generated content (meeting data)
-audio-files/*.wav
-transcripts/*.txt
-meeting-notes/*.md
+# Generated content (meeting data): recordings, transcripts and everything that goes with them
+audio-files/*
+transcripts/*
+meeting-notes/*
 
 # Keep directory structure
 !audio-files/.gitkeep
