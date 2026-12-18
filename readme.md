@@ -48,6 +48,35 @@ Output in markdown. Be concise but don't lose critical details.
 Avoid generic meeting fluff ("the team discussed..."). 
 If anything is unclear, mark it with 'UNCLEAR' at the start of the sentence for human review. 
 
+## Desktop app
+
+Notulist is a native desktop app built in Rust with [Rune](https://github.com/anomalyco/rune). It runs the whole pipeline from one window:
+
+- **Record**: pick a microphone, press the button, and watch the time and input level. If the microphone delivers only digital silence for a few seconds, the app warns you. Recordings are saved as 48 kHz mono WAV in `audio-files/`.
+- **Transcribe**: runs the Python transcription below (Cohere Transcribe 2.0, glossary corrections, and speaker identification when `HF_AUTH_TOKEN` is set) and shows each stage as it happens.
+- **Summarise**: streams notes from the local Qwen4 model and shows them as formatted Markdown while they're written.
+- **Browse**: every meeting appears in the sidebar, with its notes and transcript.
+
+With *Transcribe and summarise when I stop* switched on, a recording goes straight through both steps. Only one step runs at a time, because Cohere Transcribe and Qwen4 don't fit in 8 GB of VRAM together; Qwen4 unloads as soon as a summary is done.
+
+```bash
+cd app
+cargo run --release              # build and open the app
+cargo install --path .           # or install `notulist` into ~/.cargo/bin
+```
+
+The app finds its data in the repository it was built from. Set `NOTULIST_HOME` to use another copy of the project. It reads `.env` from there as well.
+
+Rust 1.99.1 is pinned in `app/rust-toolchain.toml` (rustup installs it automatically). On Linux the app needs `libxkbcommon`, `libwayland-client`, Vulkan, and PulseAudio or PipeWire, which are all standard on a desktop install.
+
+```bash
+cd app
+cargo test                       # unit tests
+NOTULIST_E2E_ROOT=<copy of the project> NOTULIST_E2E_STEM=<meeting stem> \
+  cargo test -- --ignored        # real transcription + summary (GPU and Ollama)
+cargo run -- --scene meeting --snap meeting.png   # render a screen headless (debug builds)
+```
+
 ## Organisation
 /Notulist
   /src
@@ -56,7 +85,7 @@ If anything is unclear, mark it with 'UNCLEAR' at the start of the sentence for 
   /meeting-notes
 
 ## Modular commands
-The first phase uses only commands and has no interface. The application has the following commands:
+The desktop app drives these same steps; the Python commands still work on their own, and the app uses `transcribe` for transcription:
 
 ```bash
 # Record audio (saves to audio-files/)
@@ -161,6 +190,13 @@ python src/notulist.py transcribe audio.wav --glossary=.glossary.txt
 
 ```
 /notulist
+  /app                  # Desktop app (Rust + Rune)
+    src/main.rs         # Window setup, .env, scenes for headless snapshots
+    src/app.rs          # State: recording, job queue, worker threads
+    src/ui.rs           # Sidebar, recording page, meeting page
+    src/library.rs      # Meetings on disk, by file stem
+    src/summarize.rs    # Local Qwen4 via Ollama (loopback only)
+    src/transcribe.rs   # Runs the Python transcriber
   /src
     notulist.py         # Main CLI entry point
     recorder.py         # Audio recording module
