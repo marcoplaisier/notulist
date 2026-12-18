@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <rect x="8" y="8" width="112" height="112" rx="26" fill="#1f2128"/>
+  <!-- Microphone -->
+  <rect x="30" y="24" width="28" height="48" rx="14" fill="#e5484d"/>
+  <path d="M22 62a22 22 0 0 0 44 0M44 84v14M34 98h20" stroke="#f2f2f4" stroke-width="6" stroke-linecap="round" fill="none"/>
+  <!-- Notes -->
+  <path d="M76 40h28M76 56h28M76 72h20M76 88h24" stroke="#f2f2f4" stroke-width="6" stroke-linecap="round"/>
+</svg>
