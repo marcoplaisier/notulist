@@ -58,11 +58,12 @@ def setup_cuda_paths():
 setup_cuda_paths()
 
 import argparse
+
 from dotenv import load_dotenv
 
 from recorder import AudioRecorder, generate_filename, wav_is_silent
+from summarizer import DEFAULT_MODEL, THINK_LEVELS, Summarizer
 from transcriber import Transcriber
-from summarizer import Summarizer
 
 
 def cmd_record(args):
@@ -178,7 +179,7 @@ def cmd_summarize(args):
 
     # Create summarizer
     try:
-        summarizer = Summarizer(model=args.model)
+        summarizer = Summarizer(model=args.model, think=args.think)
     except ValueError as e:
         print(f"Error: {e}")
         sys.exit(1)
@@ -269,7 +270,7 @@ def main():
     # Summarize command
     summarize_parser = subparsers.add_parser(
         "summarize",
-        help="Summarize transcript using Claude",
+        help="Summarize transcript with a local model (Ollama)",
     )
     summarize_parser.add_argument(
         "transcript_file",
@@ -281,8 +282,14 @@ def main():
     )
     summarize_parser.add_argument(
         "--model",
-        default="claude-sonnet-5-5",
-        help="Claude model to use (default: %(default)s)",
+        default=DEFAULT_MODEL,
+        help="Ollama model to use (default: %(default)s)",
+    )
+    summarize_parser.add_argument(
+        "--think",
+        default="low",
+        choices=THINK_LEVELS,
+        help="How much the model reasons before answering (default: %(default)s)",
     )
 
     # Parse arguments

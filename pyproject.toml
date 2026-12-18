@@ -7,7 +7,6 @@ requires-python = ">=3.11"
 dependencies = [
     "pyaudio>=0.2.14",
     "faster-whisper>=1.0.0",
-    "anthropic>=0.39.0",
     "python-dotenv>=1.0.0",
     "pyannote-audio>=3.1.0",
     "transformers[audio,torch]",

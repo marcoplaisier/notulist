@@ -1,37 +1,80 @@
-"""Summarization module using Claude API for Notulist."""
+"""Summarization module for Notulist, using a local model served by Ollama.
 
-from pathlib import Path
+Transcripts never leave this computer: the summarizer talks only to an Ollama
+server on a loopback address and refuses any other host.
+"""
+
+import ipaddress
+import json
 import os
 import sys
-from anthropic import Anthropic
+import urllib.error
+import urllib.request
+from pathlib import Path
+from urllib.parse import urlparse
+
+DEFAULT_MODEL = "qwen4"
+DEFAULT_HOST = "http://127.0.0.1:11434"
+THINK_LEVELS = ("off", "low", "high", "xhigh")
+
+# Rough size of a token in characters of Dutch/English text; errs on the
+# small side so the context window is never too short for the transcript.
+CHARS_PER_TOKEN = 3
+# Room for the answer (thinking included) on top of prompt and transcript.
+OUTPUT_TOKEN_BUDGET = 16000
+
+
+def ensure_local(host: str) -> str:
+    """Return host as a URL if it points at this machine, else raise.
+
+    Accepts localhost and loopback IPs (127.0.0.0/8, ::1), with or without a
+    scheme, as OLLAMA_HOST may be written either way.
+    """
+    url = host if "://" in host else f"http://{host}"
+    hostname = urlparse(url).hostname or ""
+    if hostname == "localhost":
+        return url.rstrip("/")
+    try:
+        if ipaddress.ip_address(hostname).is_loopback:
+            return url.rstrip("/")
+    except ValueError:
+        pass
+    raise ValueError(
+        f"Refusing Ollama host {host!r}: summaries run only on this computer, "
+        "so the host must be localhost or a loopback address."
+    )
+
+
+def context_size(*texts: str) -> int:
+    """Context window (tokens) big enough for the texts plus the answer."""
+    needed = sum(len(t) for t in texts) // CHARS_PER_TOKEN + OUTPUT_TOKEN_BUDGET
+    # Round up to a power of two, the sizes llama.cpp allocates cleanly.
+    return 1 << (needed - 1).bit_length()
 
 
 class Summarizer:
-    """Handles meeting transcript summarization using Claude."""
+    """Handles meeting transcript summarization with a local Ollama model."""
 
     def __init__(
         self,
-        api_key: str = None,
-        model: str = "claude-sonnet-5-5",
+        model: str = DEFAULT_MODEL,
+        host: str | None = None,
+        think: str = "low",
     ):
-        """Initialize summarizer with Claude API.
+        """Initialize summarizer.
 
         Args:
-            api_key: Anthropic API key (if None, reads from ANTHROPIC_API_KEY env var)
-            model: Claude model to use
+            model: Ollama model name
+            host: Ollama server (if None, reads OLLAMA_HOST, else localhost)
+            think: Thinking level: off, low, high or xhigh
         """
-        if api_key is None:
-            api_key = os.getenv("ANTHROPIC_API_KEY")
-            if not api_key:
-                raise ValueError(
-                    "API key not found. Set ANTHROPIC_API_KEY environment variable "
-                    "or pass api_key parameter."
-                )
-
-        self.client = Anthropic(api_key=api_key)
+        if think not in THINK_LEVELS:
+            raise ValueError(f"think must be one of {', '.join(THINK_LEVELS)}")
+        self.host = ensure_local(host or os.getenv("OLLAMA_HOST") or DEFAULT_HOST)
         self.model = model
+        self.think = think
 
-    def load_prompt(self, prompt_path: Path = None) -> str:
+    def load_prompt(self, prompt_path: Path | None = None) -> str:
         """Load summarization prompt from file.
 
         Args:
@@ -41,7 +84,6 @@ class Summarizer:
             Prompt text
         """
         if prompt_path is None:
-            # Use default prompt from project
             project_root = Path(__file__).parent.parent
             prompt_path = project_root / "prompts" / "default_prompt.txt"
 
@@ -54,17 +96,15 @@ class Summarizer:
     def summarize(
         self,
         transcript_path: Path,
-        output_path: Path = None,
-        prompt_path: Path = None,
-        max_tokens: int = 16000,
+        output_path: Path | None = None,
+        prompt_path: Path | None = None,
     ) -> str:
-        """Summarize meeting transcript using Claude.
+        """Summarize meeting transcript with the local model.
 
         Args:
             transcript_path: Path to transcript file
             output_path: Path to save summary (if None, auto-generated)
             prompt_path: Path to prompt file (if None, uses default)
-            max_tokens: Maximum tokens for response (includes thinking)
 
         Returns:
             Summary text in markdown format
@@ -72,54 +112,29 @@ class Summarizer:
         if not transcript_path.exists():
             raise FileNotFoundError(f"Transcript file not found: {transcript_path}")
 
-        # Load transcript
         with open(transcript_path, "r", encoding="utf-8") as f:
             transcript = f.read()
 
         print(f"Summarizing: {transcript_path.name}")
         print(f"Transcript length: {len(transcript)} characters")
 
-        # Load prompt
         system_prompt = self.load_prompt(prompt_path)
+        user_message = f"Here is the meeting transcript to analyze:\n\n{transcript}"
+        num_ctx = context_size(system_prompt, user_message)
 
-        # Call Claude API
-        print(f"Calling Claude API ({self.model})...")
-        try:
-            message = self.client.beta.messages.create(
-                model=self.model,
-                max_tokens=max_tokens,
-                system=system_prompt,
-                messages=[
-                    {
-                        "role": "user",
-                        "content": f"Here is the meeting transcript to analyze:\n\n{transcript}",
-                    }
-                ],
-                # If the model's safety filter declines, the API reruns the
-                # request on a fallback model it picks.
-                betas=["server-side-fallback-2026-07-01"],
-                extra_body={"fallbacks": "default"},
-            )
+        print(
+            f"Running {self.model} locally via Ollama (context {num_ctx} tokens, thinking {self.think})..."
+        )
+        summary, stats = self._chat(system_prompt, user_message, num_ctx)
 
-            if message.stop_reason == "refusal":
-                raise RuntimeError("Claude declined to summarize this transcript")
-            if message.stop_reason == "max_tokens":
-                raise RuntimeError(
-                    f"Summary was cut off at max_tokens={max_tokens}; raise it and retry"
-                )
+        print("Summary generated!")
+        print(f"Summary length: {len(summary)} characters")
+        print(
+            f"Tokens used: {stats.get('prompt_eval_count', '?')} input, "
+            f"{stats.get('eval_count', '?')} output "
+            f"in {stats.get('total_duration', 0) / 1e9:.0f}s"
+        )
 
-            # Newer models return thinking blocks before the text
-            summary = "".join(b.text for b in message.content if b.type == "text")
-
-            print("Summary generated!")
-            print(f"Summary length: {len(summary)} characters")
-            print(f"Tokens used: {message.usage.input_tokens} input, {message.usage.output_tokens} output")
-
-        except Exception as e:
-            print(f"Error calling Claude API: {e}")
-            raise
-
-        # Save to file
         if output_path is None:
             output_path = self._generate_output_path(transcript_path)
 
@@ -131,6 +146,56 @@ class Summarizer:
 
         return summary
 
+    def _chat(
+        self, system_prompt: str, user_message: str, num_ctx: int
+    ) -> tuple[str, dict]:
+        """Stream one chat request; return the answer text and Ollama's final stats."""
+        body = {
+            "model": self.model,
+            "stream": True,
+            "think": False if self.think == "off" else self.think,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_message},
+            ],
+            "options": {"num_ctx": num_ctx},
+        }
+        request = urllib.request.Request(
+            f"{self.host}/api/chat",
+            data=json.dumps(body).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+
+        parts = []
+        final = {}
+        try:
+            # No timeout: a long meeting on a partly CPU-hosted model can take minutes.
+            with urllib.request.urlopen(request) as response:
+                for line in response:
+                    if not line.strip():
+                        continue
+                    chunk = json.loads(line)
+                    if "error" in chunk:
+                        raise RuntimeError(f"Ollama error: {chunk['error']}")
+                    parts.append(chunk.get("message", {}).get("content", ""))
+                    if chunk.get("done"):
+                        final = chunk
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode("utf-8", errors="replace")
+            raise RuntimeError(f"Ollama returned {e.code}: {detail}") from e
+        except urllib.error.URLError as e:
+            raise RuntimeError(
+                f"Cannot reach Ollama at {self.host} ({e.reason}). Is it running? Try: ollama serve"
+            ) from e
+
+        if final.get("done_reason") == "length":
+            raise RuntimeError("Summary was cut off: the model ran out of context")
+
+        summary = "".join(parts).strip()
+        if not summary:
+            raise RuntimeError("The model returned an empty summary")
+        return summary, final
+
     def _generate_output_path(self, transcript_path: Path) -> Path:
         """Generate output path for summary based on transcript filename.
 
@@ -140,17 +205,14 @@ class Summarizer:
         Returns:
             Path for summary file
         """
-        # Get project root (parent of src/)
         project_root = Path(__file__).parent.parent
         notes_dir = project_root / "meeting-notes"
         notes_dir.mkdir(exist_ok=True)
 
-        # Use same filename but with .md extension
         return notes_dir / f"{transcript_path.stem}.md"
 
 
 if __name__ == "__main__":
-    # Simple test mode
     if len(sys.argv) < 2:
         print("Usage: python summarizer.py <transcript_file> [prompt_file]")
         sys.exit(1)
