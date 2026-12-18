@@ -3,6 +3,7 @@
 from pathlib import Path
 from typing import Optional
 from faster_whisper import WhisperModel
+import json
 import sys
 
 try:
@@ -269,6 +270,10 @@ class Transcriber:
         with open(output_path, "w", encoding="utf-8") as f:
             f.write(transcript)
 
+        # Timings next to the transcript, so the app can play what a speaker said
+        timed = timed_segments(labeled_segments, glossary)
+        segments_path(output_path).write_text(json.dumps(timed, ensure_ascii=False, indent=1), encoding="utf-8")
+
         print(f"\nTranscription complete!")
         print(f"Saved to: {output_path}")
         print(f"Length: {len(transcript)} characters\n")
@@ -291,6 +296,29 @@ class Transcriber:
 
         # Use same filename but with .txt extension
         return transcript_dir / f"{audio_path.stem}.txt"
+
+
+def segments_path(transcript_path: Path) -> Path:
+    """Where a transcript's segment timings are kept: <meeting>.segments.json."""
+    return transcript_path.with_name(f"{transcript_path.stem}.segments.json")
+
+
+def timed_segments(segments: list[dict], glossary=None) -> list[dict]:
+    """Segments as saved for the app: start and end in seconds, speaker if known, text.
+
+    The text gets the same glossary corrections as the transcript.
+    """
+    timed = []
+    for segment in segments:
+        text = segment["text"].strip()
+        if glossary:
+            text = glossary.apply_corrections(text, verbose=False)
+        entry = {"start": round(float(segment["start"]), 2), "end": round(float(segment["end"]), 2)}
+        if "speaker" in segment:
+            entry["speaker"] = segment["speaker"]
+        entry["text"] = text
+        timed.append(entry)
+    return timed
 
 
 if __name__ == "__main__":
