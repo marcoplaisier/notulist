@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Notulist
+GenericName=Meeting Note Taker
+Comment=Record, transcribe and summarise meetings, all on this computer
+Exec=@EXEC@
+Icon=notulist
+Terminal=false
+Categories=Office;
+Keywords=meeting;notes;transcribe;record;summary;notulen;
+StartupWMClass=notulist
+StartupNotify=true

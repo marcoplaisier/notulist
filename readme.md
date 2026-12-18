@@ -62,10 +62,11 @@ Notes are saved to `~/Notes/📥 Inbox/Notulist`, a folder of their own in the O
 With *Transcribe and summarise when I stop* switched on, a recording goes straight through both steps. Only one step runs at a time, because Cohere Transcribe and Qwen4 don't fit in 8 GB of VRAM together; Qwen4 unloads as soon as a summary is done.
 
 ```bash
-cd app
-cargo run --release              # build and open the app
-cargo install --path .           # or install `notulist` into ~/.cargo/bin
+app/install.sh                   # build and install, with an application-menu entry
+cd app && cargo run --release    # or just build and open it
 ```
+
+`install.sh` installs the binary into `~/.cargo/bin` and adds an icon and a menu entry under `~/.local/share`, all for the current user (no root needed). Run it again after pulling changes to update the installed app.
 
 The app finds its data in the repository it was built from. Set `NOTULIST_HOME` to use another copy of the project. It reads `.env` from there as well.
 

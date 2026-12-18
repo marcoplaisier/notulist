@@ -71,7 +71,12 @@ fn scene_busy(s: &mut State) {
     }
 }
 
+/// The id the window reports to the desktop (Wayland `app_id`, X11 `WM_CLASS`). GNOME matches it to
+/// `notulist.desktop` for the menu entry's icon and dock grouping; `install.sh` installs that file.
+const APP_ID: &str = "notulist";
+
 fn main() {
+    rune::set_app_id(APP_ID);
     let root = project_root();
     load_dotenv(&root);
     let paths = library::Paths::new(&root, library::notes_dir_from_env());
