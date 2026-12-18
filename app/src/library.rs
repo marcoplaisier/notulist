@@ -148,6 +148,17 @@ impl Paths {
         self.root.join(TRANSCRIPT_DIR).join(format!("{stem}.segments.json"))
     }
 
+    /// Every file of this meeting in the project: recording, transcript and what goes with it.
+    pub fn meeting_files(&self, stem: &str) -> Vec<PathBuf> {
+        vec![
+            self.audio(stem),
+            self.transcript(stem),
+            self.speaker_names(stem),
+            self.segments(stem),
+            self.instructions(stem),
+        ]
+    }
+
     /// Meetings whose speaker identification was skipped.
     pub fn identify_skipped(&self) -> PathBuf {
         self.root.join(TRANSCRIPT_DIR).join("identify-skipped.txt")

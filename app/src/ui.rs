@@ -3,7 +3,7 @@
 use rune::{Align, Cx, El, Icon, ScrollSpec, TextEdit, Tx, col, el, row, text, text_input};
 use rune_kit::shell::{RowStatus, Sidebar, SidebarRow, SplitView, Toolbar};
 use rune_kit::{
-    Button, ButtonVariant, Callout, ControlSize, IconButton, IconButtonVariant, Kit, Markdown, Progress,
+    Button, ButtonVariant, Callout, ControlSize, Dialog, IconButton, IconButtonVariant, Kit, Markdown, Progress,
     SegmentedControl, Select, SelectOption, Switch, TextArea,
 };
 
@@ -24,7 +24,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let (title, body) = match &s.page {
         Page::Record => ("New recording".to_owned(), record_page(s, &k, &mut layer)),
         Page::Meeting(stem) => match s.open_meeting() {
-            Some(m) => (m.title(), meeting_page(s, stem, &k)),
+            Some(m) => (m.title(), meeting_page(s, stem, &k, &mut layer)),
             None => ("Meeting".to_owned(), empty(&k, "This meeting's files are gone.")),
         },
     };
@@ -394,7 +394,7 @@ fn identify_panel(s: &State, k: &Kit) -> El {
 
 // ---- A meeting ------------------------------------------------------------------------------
 
-fn meeting_page(s: &State, stem: &str, k: &Kit) -> El {
+fn meeting_page(s: &State, stem: &str, k: &Kit, layer: &mut Vec<El>) -> El {
     let c = &k.c;
     let Some(m) = s.open_meeting() else { return empty(k, "") };
     let pending = s.pending(stem);
@@ -464,7 +464,46 @@ fn meeting_page(s: &State, stem: &str, k: &Kit) -> El {
                 .ml(8.0),
         );
     }
-    actions = actions.child(el().grow(1.0)).child(reveal);
+    let recording_this = s.rec.as_ref().is_some_and(|r| r.stem == stem);
+    let delete = Button::new("Delete")
+        .variant(ButtonVariant::Ghost)
+        .control_size(ControlSize::Regular)
+        .disabled(busy || recording_this)
+        .on_press(|s: &mut State| s.confirm_delete = true)
+        .build(k)
+        .key("delete");
+    let confirm = row()
+        .w_full()
+        .padding(16.0)
+        .gap(8.0)
+        .justify_end()
+        .child(
+            Button::new("Cancel")
+                .variant(ButtonVariant::Ghost)
+                .on_press(|s: &mut State| s.confirm_delete = false)
+                .build(k)
+                .key("delete-cancel"),
+        )
+        .child(
+            Button::new("Delete meeting")
+                .variant(ButtonVariant::Danger)
+                .on_press(|s: &mut State| s.delete_meeting())
+                .build(k)
+                .key("delete-confirm"),
+        );
+    Dialog::new("delete-dialog", "Delete this meeting?")
+        .description(if m.notes.is_some() {
+            "The recording and transcript are deleted permanently. The notes go to the Obsidian trash, where you can restore them."
+        } else {
+            "The recording and transcript are deleted permanently."
+        })
+        .width(420.0)
+        .fit()
+        .open(s.confirm_delete)
+        .on_close(|s: &mut State| s.confirm_delete = false)
+        .child(confirm)
+        .build(k, layer);
+    actions = actions.child(el().grow(1.0)).child(reveal).child(delete);
 
     let mut page = col()
         .key("meeting-page")

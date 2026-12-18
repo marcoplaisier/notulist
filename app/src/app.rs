@@ -23,7 +23,7 @@ const SAMPLE_RATE: u32 = 48_000;
 const SILENCE_WARNING_SECS: f64 = 3.0;
 const TICK: Duration = Duration::from_millis(100);
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Page {
     Record,
     Meeting(String),
@@ -126,6 +126,8 @@ pub struct State {
     pub known_names: Vec<String>,
     pub identify_skipped: BTreeSet<String>,
     pub playing: Option<Playing>,
+    /// Whether the open meeting's delete confirmation is showing.
+    pub confirm_delete: bool,
 
     pub devices: Vec<Device>,
     pub device: Option<String>,
@@ -173,6 +175,7 @@ impl State {
             known_names,
             identify_skipped,
             playing: None,
+            confirm_delete: false,
             devices: Vec::new(),
             device: None,
             device_open: false,
@@ -219,6 +222,7 @@ impl State {
             self.renaming = None;
             self.identify_edits.clear();
             self.stop_playing();
+            self.confirm_delete = false;
             self.load_open_meeting();
             self.tab = if self.notes.is_none() && self.transcript.is_some() {
                 Tab::Transcript
@@ -528,6 +532,53 @@ impl State {
         }
         message.push('.');
         Ok(message)
+    }
+
+    // ---- Deleting ------------------------------------------------------------------------
+
+    /// Deletes the open meeting: its recording, transcript and the files that go with them for
+    /// good, its notes to the vault's trash. Not while it is recording or being processed.
+    pub fn delete_meeting(&mut self) {
+        self.confirm_delete = false;
+        let Page::Meeting(stem) = self.page.clone() else { return };
+        if self.pending(&stem).is_some() || self.rec.as_ref().is_some_and(|r| r.stem == stem) {
+            return;
+        }
+        self.stop_playing();
+        let result = self.delete_files(&stem);
+        match result {
+            Ok(()) => {
+                self.errors.remove(&stem);
+                self.notices.remove(&stem);
+                self.identify_skipped.remove(&stem);
+                let _ = identify::set_skipped(&self.paths.identify_skipped(), &stem, false);
+                self.page = Page::Record;
+                self.rescan();
+                if let Some(next) = self.meetings.first().map(|m| m.stem.clone()) {
+                    self.open(&next);
+                }
+            }
+            Err(e) => {
+                self.rescan();
+                self.errors.insert(stem, e);
+            }
+        }
+    }
+
+    fn delete_files(&self, stem: &str) -> Result<(), String> {
+        let note = self.paths.find_notes(stem);
+        if let Some(note) = note {
+            notes::trash(&self.paths.vault(), &note)
+                .map_err(|e| format!("Could not move the notes to the trash: {e}"))?;
+        }
+        for path in self.paths.meeting_files(stem) {
+            match std::fs::remove_file(&path) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(format!("Could not delete {}: {e}", path.display())),
+            }
+        }
+        Ok(())
     }
 
     // ---- Identifying speakers ------------------------------------------------------------
@@ -1168,6 +1219,41 @@ mod tests {
             State::new(paths, None).identify_skipped.contains("meeting_b"),
             "skipping is remembered"
         );
+        std::fs::remove_dir_all(vault).unwrap();
+    }
+
+    #[test]
+    fn deleting_a_meeting_removes_its_files_and_trashes_its_notes() {
+        let vault = std::env::temp_dir().join(format!("notulist-delete-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&vault);
+        std::fs::create_dir_all(vault.join(".obsidian")).unwrap();
+        let paths = Paths::new(vault.join("project"), vault.join("Inbox"));
+        let (stem, other) = ("meeting_2026-12-17_09-58-21", "meeting_2026-12-18_09-00-00");
+        std::fs::create_dir_all(paths.root.join("audio-files")).unwrap();
+        std::fs::create_dir_all(paths.transcript_dir()).unwrap();
+        for path in paths.meeting_files(stem) {
+            std::fs::write(path, "x").unwrap();
+        }
+        std::fs::write(paths.audio(other), "x").unwrap();
+        save_notes(&paths, stem, "Title: Gone\n## Notes\nx").unwrap();
+
+        let mut s = State::new(paths.clone(), None);
+        s.rescan();
+        s.open(stem);
+        s.set_identify_skipped(true);
+        s.delete_meeting();
+        assert!(paths.meeting_files(stem).iter().all(|p| !p.exists()));
+        assert!(
+            vault.join(".trash/2026-12-17 Gone.md").is_file(),
+            "the notes can be restored"
+        );
+        assert!(!s.identify_skipped.contains(stem));
+        assert_eq!(s.meetings.iter().map(|m| m.stem.as_str()).collect::<Vec<_>>(), [other]);
+        assert_eq!(s.page, Page::Meeting(other.to_owned()), "the next meeting opens");
+
+        s.enqueue(other, Kind::Transcribe);
+        s.delete_meeting();
+        assert!(paths.audio(other).exists(), "a meeting being processed is not deleted");
         std::fs::remove_dir_all(vault).unwrap();
     }
 
