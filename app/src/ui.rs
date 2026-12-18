@@ -3,12 +3,13 @@
 use rune::{Align, Cx, El, Icon, ScrollSpec, TextEdit, Tx, col, el, row, text, text_input};
 use rune_kit::shell::{RowStatus, Sidebar, SidebarRow, SplitView, Toolbar};
 use rune_kit::{
-    Button, ButtonVariant, Callout, ControlSize, Kit, Markdown, Progress, SegmentedControl, Select, SelectOption,
-    Switch, TextArea,
+    Button, ButtonVariant, Callout, ControlSize, IconButton, IconButtonVariant, Kit, Markdown, Progress,
+    SegmentedControl, Select, SelectOption, Switch, TextArea,
 };
 
 use crate::app::{Kind, Page, State, Tab, clock};
 use crate::corrections::{self, SpeakerNames};
+use crate::identify;
 use crate::notes;
 
 static MIC: Icon = Icon {
@@ -244,6 +245,153 @@ fn instructions_field(edit: &TextEdit) -> TextArea {
         })
 }
 
+static PLAY: Icon = Icon {
+    name: "notulist-play",
+    view: 16.0,
+    body: r#"<path d="M5 3.5v9l7.5-4.5z" fill="currentColor"/>"#,
+};
+
+static STOP: Icon = Icon {
+    name: "notulist-stop",
+    view: 16.0,
+    body: r#"<rect x="4.5" y="4.5" width="7" height="7" rx="1" fill="currentColor"/>"#,
+};
+
+/// Asks who the open meeting's unnamed speakers are: a few things each said, playable, and a
+/// name field with names from earlier meetings to pick.
+fn identify_panel(s: &State, k: &Kit) -> El {
+    let c = &k.c;
+    let unnamed = s.unnamed_speakers();
+    let header = row()
+        .w_full()
+        .gap(12.0)
+        .align(Align::Center)
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(2.0)
+                .child(text("Who was speaking?").font(k.ty.ui).color(c.text_base))
+                .child(
+                    text(format!(
+                        "{} not named yet. Listen to what each said and give them a name: the transcript and notes change at once, without summarising again.",
+                        if unnamed.len() == 1 { "1 speaker is".to_owned() } else { format!("{} speakers are", unnamed.len()) }
+                    ))
+                    .font(k.ty.small)
+                    .color(c.text_muted)
+                    .wrap(),
+                ),
+        )
+        .child(
+            Button::new("Skip")
+                .variant(ButtonVariant::Ghost)
+                .control_size(ControlSize::Small)
+                .on_press(|s: &mut State| s.set_identify_skipped(true))
+                .build(k)
+                .key("identify-skip"),
+        );
+    let mut panel = col()
+        .key("identify")
+        .w_full()
+        .gap(16.0)
+        .padding(14.0)
+        .radius(k.radius.md)
+        .fill(c.layer_02)
+        .child(header);
+
+    let stem = match &s.page {
+        Page::Meeting(stem) => stem.clone(),
+        Page::Record => String::new(),
+    };
+    for label in unnamed {
+        let mut block = col()
+            .key(format!("who-{label}"))
+            .w_full()
+            .gap(6.0)
+            .child(text(label.clone()).font(k.ty.small_medium).color(c.text_muted));
+        for sample in identify::samples(&s.segments, s.transcript.as_deref().unwrap_or(""), &label) {
+            let mut line = row().w_full().gap(8.0).align(Align::Start);
+            if let Some((start, end)) = sample.at {
+                let key = format!("{stem}/{label}/{start}");
+                let playing = s.playing.as_ref().is_some_and(|p| p.key == key);
+                let k2 = key.clone();
+                line = line
+                    .child(
+                        IconButton::new(if playing { &STOP } else { &PLAY })
+                            .label(if playing { "Stop" } else { "Play" })
+                            .variant(IconButtonVariant::Ghost)
+                            .control_size(ControlSize::Small)
+                            .on_press(move |s: &mut State| s.toggle_play(&k2, start, end))
+                            .build(k)
+                            .key(format!("play-{key}")),
+                    )
+                    .child(text(clock(start)).font(k.ty.small).color(c.text_faint).w(44.0).mt(3.0));
+            }
+            line = line.child(
+                text(sample.text)
+                    .font(k.ty.small)
+                    .color(c.text_base)
+                    .wrap()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .mt(3.0),
+            );
+            block = block.child(line);
+        }
+
+        let edit = s
+            .identify_edits
+            .get(&label)
+            .cloned()
+            .unwrap_or_else(|| TextEdit::new(""));
+        let typed = edit.text.trim().to_owned();
+        let (l1, l2, l3) = (label.clone(), label.clone(), label.clone());
+        let mut naming = row()
+            .w_full()
+            .gap(8.0)
+            .align(Align::Center)
+            .child(
+                field(&edit, &format!("name-{label}"), &format!("Name for {label}"), k)
+                    .w(240.0)
+                    .on_edit(move |s: &mut State| {
+                        s.identify_edits.entry(l1.clone()).or_insert_with(|| TextEdit::new(""))
+                    })
+                    .on_submit(move |s: &mut State, _: &mut Tx| s.name_speaker(&l2, None)),
+            )
+            .child(
+                Button::new("Save")
+                    .variant(ButtonVariant::Neutral)
+                    .control_size(ControlSize::Small)
+                    .disabled(typed.is_empty())
+                    .on_press(move |s: &mut State| s.name_speaker(&l3, None))
+                    .build(k)
+                    .key(format!("name-save-{label}")),
+            );
+        for name in identify::suggestions(&s.known_names, &typed, 5) {
+            let key = format!("pick-{label}-{name}");
+            let (label, picked) = (label.clone(), name.clone());
+            naming = naming.child(
+                Button::new(name.clone())
+                    .variant(ButtonVariant::Ghost)
+                    .control_size(ControlSize::Small)
+                    .on_press(move |s: &mut State| s.name_speaker(&label, Some(&picked)))
+                    .build(k)
+                    .key(key),
+            );
+        }
+        panel = panel.child(block.child(naming));
+    }
+    if let Some((note, problem)) = &s.fix_note {
+        panel =
+            panel.child(
+                text(note.clone())
+                    .font(k.ty.small)
+                    .color(if *problem { c.danger.fg } else { c.text_muted }),
+            );
+    }
+    panel
+}
+
 // ---- A meeting ------------------------------------------------------------------------------
 
 fn meeting_page(s: &State, stem: &str, k: &Kit) -> El {
@@ -434,6 +582,8 @@ fn meeting_page(s: &State, stem: &str, k: &Kit) -> El {
             .scroll(ScrollSpec {
                 stick_bottom: summarising.is_some_and(|j| !j.live.is_empty()),
             })
+            .gap(16.0)
+            .children((s.identify_wanted() && pending.is_none()).then(|| identify_panel(s, k).max_w(860.0)))
             .child(col().w_full().max_w(860.0).pb(24.0).child(content)),
     )
 }
@@ -498,6 +648,19 @@ fn corrections_panel(s: &State, k: &Kit) -> El {
                         .key(format!("speaker/{who}")),
                 );
             }
+        }
+        if editable && !s.identify_wanted() && !s.unnamed_speakers().is_empty() {
+            list = list.child(el().grow(1.0)).child(
+                Button::new("Who was speaking?")
+                    .variant(ButtonVariant::Neutral)
+                    .control_size(ControlSize::Small)
+                    .on_press(|s: &mut State| {
+                        s.set_identify_skipped(false);
+                        s.tab = Tab::Notes;
+                    })
+                    .build(k)
+                    .key("identify-again"),
+            );
         }
         panel = panel.child(list);
     }

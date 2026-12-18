@@ -301,6 +301,7 @@ dependencies = [
  "hound",
  "rune",
  "rune-kit",
+ "rune-notify",
  "serde_json",
  "ureq",
 ]
@@ -742,6 +743,19 @@ dependencies = [
 name = "rune-motion"
 version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=5580d32a551c3d494493d4fb2614943938ec3955#5580d32a551c3d494493d4fb2614943938ec3955"
+
+[[package]]
+name = "rune-notify"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=5580d32a551c3d494493d4fb2614943938ec3955#5580d32a551c3d494493d4fb2614943938ec3955"
+dependencies = [
+ "js-sys",
+ "rune-core",
+ "rune-dbus",
+ "rune-objc",
+ "rune-win32",
+ "wasm-bindgen",
+]
 
 [[package]]
 name = "rune-objc"

@@ -6,6 +6,7 @@
 
 mod app;
 mod corrections;
+mod identify;
 mod library;
 mod notes;
 mod summarize;
@@ -88,6 +89,35 @@ fn scene_corrections(s: &mut State) {
     }
 }
 
+/// The "Who was speaking?" panel, with timings made up from the transcript so lines can be played.
+fn scene_identify(s: &mut State) {
+    scene_corrections(s);
+    s.cancel_rename();
+    s.fix_wrong = rune::TextEdit::new("");
+    s.fix_right = rune::TextEdit::new("");
+    s.tab = app::Tab::Notes;
+    let transcript = s.transcript.clone().unwrap_or_default();
+    let mut at = 0.0;
+    s.segments = transcript
+        .lines()
+        .filter_map(|l| l.split_once(": "))
+        .map(|(who, said)| {
+            let start = at;
+            at += said.len() as f64 / 15.0;
+            identify::Segment {
+                start,
+                end: at,
+                speaker: Some(who.to_owned()),
+                text: said.to_owned(),
+            }
+        })
+        .collect();
+    s.known_names = ["Ann de Wit", "Marco", "Mariska Jansen"].map(String::from).into();
+    if let Some(first) = s.unnamed_speakers().first() {
+        s.identify_edits.insert(first.clone(), rune::TextEdit::new("Ma"));
+    }
+}
+
 fn scene_busy(s: &mut State) {
     scene_meeting(s);
     if let app::Page::Meeting(stem) = s.page.clone() {
@@ -101,6 +131,7 @@ const APP_ID: &str = "notulist";
 
 fn main() {
     rune::set_app_id(APP_ID);
+    let _ = rune_notify::register(&rune_notify::Identity::new(APP_ID, "Notulist").icon_name(APP_ID));
     let root = project_root();
     load_dotenv(&root);
     let paths = library::Paths::new(&root, library::notes_dir_from_env());
@@ -111,6 +142,7 @@ fn main() {
             ("transcript", scene_transcript),
             ("busy", scene_busy),
             ("corrections", scene_corrections),
+            ("identify", scene_identify),
         ],
         ..AppSpec::new("Notulist", (1100.0, 760.0), || unreachable!(), ui::view)
     };
@@ -119,6 +151,12 @@ fn main() {
     let init_handle = handle.clone();
     app.init(move || State::new(paths.clone(), Some(init_handle.clone())))
         .on_ready(move |_| {
+            // A click on "Notes ready" opens that meeting.
+            let clicked = handle.clone();
+            rune_notify::on_click(move |click| {
+                let stem = click.get("stem").unwrap_or(&click.id).to_owned();
+                clicked.update(move |s: &mut State, _: &mut Tx| s.open(&stem));
+            });
             // Listing inputs can take a moment with PipeWire: do it off the UI thread.
             let handle = handle.clone();
             let _ = rune::task::spawn("list-microphones", move || {

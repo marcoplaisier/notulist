@@ -63,6 +63,32 @@ pub fn replace(text: &str, wrong: &str, right: &str) -> (String, usize) {
     (out, found.len())
 }
 
+/// Replaces `from` with `to` wherever it stands as a whole word: a speaker's label or name in
+/// running text, such as notes.
+pub fn replace_name(text: &str, from: &str, to: &str) -> String {
+    if from.is_empty() {
+        return text.to_owned();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut last = 0;
+    let mut at = 0;
+    while let Some(i) = text[at..].find(from).map(|i| i + at) {
+        let end = i + from.len();
+        let bounded = !text[..i].chars().next_back().is_some_and(is_word_char)
+            && !text[end..].chars().next().is_some_and(is_word_char);
+        if bounded {
+            out.push_str(&text[last..i]);
+            out.push_str(to);
+            last = end;
+            at = end;
+        } else {
+            at = i + text[i..].chars().next().map_or(1, char::len_utf8);
+        }
+    }
+    out.push_str(&text[last..]);
+    out
+}
+
 /// Why a correction can't go in the glossary, if it can't: the file format has no escapes.
 pub fn glossary_problem(wrong: &str, right: &str) -> Option<&'static str> {
     if [wrong, right].iter().any(|s| s.contains('#') || s.contains("->")) {
@@ -188,6 +214,22 @@ pub fn save_names(path: &Path, names: &SpeakerNames) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_are_replaced_as_whole_words() {
+        assert_eq!(
+            replace_name(
+                "SPEAKER_01 said; (SPEAKER_01) SPEAKER_010 SPEAKER_01s",
+                "SPEAKER_01",
+                "Ann"
+            ),
+            "Ann said; (Ann) SPEAKER_010 SPEAKER_01s"
+        );
+        assert_eq!(
+            replace_name("Marco and Marcos", "Marco", "Marco Plaisier"),
+            "Marco Plaisier and Marcos"
+        );
+    }
 
     #[test]
     fn single_words_match_whole_words_only_and_case_sensitively() {

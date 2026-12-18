@@ -1,7 +1,7 @@
 //! Application state and everything that changes it: recording, the job queue, and the threads
 //! that transcribe and summarise.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -11,6 +11,7 @@ use rune::{AppHandle, RecordFormat, Recorder, RecorderConfig, RecorderState, Tex
 use rune_kit::shell::PaneState;
 
 use crate::corrections::{self, SpeakerNames};
+use crate::identify;
 use crate::library::{Meeting, Paths, parse_stem, stem_at};
 use crate::notes;
 use crate::summarize::{self, Chunk, Summarizer};
@@ -79,6 +80,15 @@ pub struct Rec {
     pub silent_for: f64,
 }
 
+/// A line of the recording being played.
+pub struct Playing {
+    /// Which line: meeting stem, speaker and start time.
+    pub key: String,
+    player: rune::AudioClipPlayer,
+    started: Instant,
+    seconds: f64,
+}
+
 pub struct Device {
     pub id: String,
     pub name: String,
@@ -109,6 +119,13 @@ pub struct State {
     /// Extra instructions for the open meeting's summary, and for the meeting being recorded.
     pub instructions: TextEdit,
     pub rec_instructions: TextEdit,
+    /// Identifying speakers: a name field per unnamed speaker of the open meeting, its segment
+    /// timings, names used in any meeting, and meetings where identifying was skipped.
+    pub identify_edits: BTreeMap<String, TextEdit>,
+    pub segments: Vec<identify::Segment>,
+    pub known_names: Vec<String>,
+    pub identify_skipped: BTreeSet<String>,
+    pub playing: Option<Playing>,
 
     pub devices: Vec<Device>,
     pub device: Option<String>,
@@ -131,6 +148,8 @@ pub struct State {
 
 impl State {
     pub fn new(paths: Paths, handle: Option<AppHandle<State>>) -> Self {
+        let known_names = identify::known_names(&paths.transcript_dir());
+        let identify_skipped = identify::skipped(&paths.identify_skipped());
         let meetings = paths.scan();
         Self {
             paths,
@@ -149,6 +168,11 @@ impl State {
             rename: TextEdit::new(""),
             instructions: TextEdit::new(""),
             rec_instructions: TextEdit::new(""),
+            identify_edits: BTreeMap::new(),
+            segments: Vec::new(),
+            known_names,
+            identify_skipped,
+            playing: None,
             devices: Vec::new(),
             device: None,
             device_open: false,
@@ -193,6 +217,8 @@ impl State {
             );
             self.fix_note = None;
             self.renaming = None;
+            self.identify_edits.clear();
+            self.stop_playing();
             self.load_open_meeting();
             self.tab = if self.notes.is_none() && self.transcript.is_some() {
                 Tab::Transcript
@@ -214,9 +240,11 @@ impl State {
             self.notes = None;
             self.transcript = None;
             self.speaker_names.clear();
+            self.segments.clear();
             return;
         };
         self.speaker_names = corrections::load_names(&self.paths.speaker_names(stem));
+        self.segments = identify::load_segments(&self.paths.segments(stem));
         let path = match self.meetings.iter().find(|m| &m.stem == stem) {
             // Filed or renamed since the last scan: look again.
             Some(m) if m.notes.as_ref().is_some_and(|p| !p.is_file()) => self.paths.find_notes(stem),
@@ -444,30 +472,157 @@ impl State {
         if to.is_empty() || to == from || !self.transcript_editable() {
             return;
         }
-        if to.contains(':')
-            || to.contains('\n')
-            || to == corrections::UNKNOWN_SPEAKER
-            || corrections::is_diarized_label(&to)
-        {
-            self.fix_note = Some((
-                "A speaker's name can't contain a colon or look like a speaker label.".into(),
-                true,
-            ));
+        if let Some(problem) = Self::name_problem(&to) {
+            self.fix_note = Some((problem.into(), true));
             return;
         }
-        let Page::Meeting(stem) = self.page.clone() else { return };
-        let text = corrections::rename_speaker(self.transcript.as_deref().unwrap_or(""), &from, &to);
-        let mut names = self.speaker_names.clone();
-        corrections::record_rename(&mut names, &from, &to);
-        let saved = corrections::save_names(&self.paths.speaker_names(&stem), &names)
-            .and_then(|()| self.write_transcript(&stem, text));
-        self.fix_note = match saved {
-            Ok(()) => {
-                self.speaker_names = names;
-                Some((format!("{from} is now {to}, throughout this transcript."), false))
-            }
-            Err(e) => Some((e, true)),
+        self.fix_note = Some(match self.rename_everywhere(&from, &to) {
+            Ok(message) => (message, false),
+            Err(e) => (e, true),
+        });
+    }
+
+    /// Why `name` can't be a speaker's name, if it can't.
+    fn name_problem(name: &str) -> Option<&'static str> {
+        (name.contains(':')
+            || name.contains('\n')
+            || name == corrections::UNKNOWN_SPEAKER
+            || corrections::is_diarized_label(name))
+        .then_some("A speaker's name can't contain a colon or look like a speaker label.")
+    }
+
+    /// Renames the speaker shown as `from` to `to` in the open meeting: on every transcript line,
+    /// in the names kept for the meeting, and in its notes (with `attendees` updated), without
+    /// summarising again.
+    fn rename_everywhere(&mut self, from: &str, to: &str) -> Result<String, String> {
+        let Page::Meeting(stem) = self.page.clone() else {
+            return Err("No meeting is open".into());
         };
+        let text = corrections::rename_speaker(self.transcript.as_deref().unwrap_or(""), from, to);
+        let mut names = self.speaker_names.clone();
+        corrections::record_rename(&mut names, from, to);
+        corrections::save_names(&self.paths.speaker_names(&stem), &names)?;
+        self.write_transcript(&stem, text)?;
+        self.speaker_names = names;
+        if !self.known_names.iter().any(|n| n == to) {
+            self.known_names.push(to.to_owned());
+            self.known_names.sort();
+        }
+        let note = self
+            .open_meeting()
+            .and_then(|m| m.notes.clone())
+            .filter(|p| p.is_file());
+        let mut message = format!("{from} is now {to}, throughout this transcript");
+        if let Some(path) = note {
+            let updated = std::fs::read_to_string(&path)
+                .map_err(|e| e.to_string())
+                .map(|old| rename_in_note(&old, &stem, from, to, &self.speaker_names))
+                .and_then(|new| std::fs::write(&path, &new).map_err(|e| e.to_string()).map(|()| new));
+            match updated {
+                Ok(new) => {
+                    self.notes = Some(new);
+                    message.push_str(" and the notes");
+                }
+                Err(e) => return Err(format!("{message}, but the notes could not be updated: {e}")),
+            }
+        }
+        message.push('.');
+        Ok(message)
+    }
+
+    // ---- Identifying speakers ------------------------------------------------------------
+
+    /// The open meeting's speakers that still carry diarization's label.
+    pub fn unnamed_speakers(&self) -> Vec<String> {
+        identify::unnamed(self.transcript.as_deref().unwrap_or(""), &self.speaker_names)
+    }
+
+    /// Whether to ask who was speaking in the open meeting.
+    pub fn identify_wanted(&self) -> bool {
+        let Page::Meeting(stem) = &self.page else { return false };
+        self.transcript_editable() && !self.identify_skipped.contains(stem) && !self.unnamed_speakers().is_empty()
+    }
+
+    pub fn set_identify_skipped(&mut self, skip: bool) {
+        let Page::Meeting(stem) = self.page.clone() else { return };
+        if skip {
+            self.identify_skipped.insert(stem.clone());
+            self.stop_playing();
+        } else {
+            self.identify_skipped.remove(&stem);
+        }
+        if let Err(e) = identify::set_skipped(&self.paths.identify_skipped(), &stem, skip) {
+            self.fix_note = Some((e, true));
+        }
+    }
+
+    /// Gives the speaker labelled `label` the name typed for it, or `name` when given.
+    pub fn name_speaker(&mut self, label: &str, name: Option<&str>) {
+        let typed = self
+            .identify_edits
+            .get(label)
+            .map(|e| e.text.trim().to_owned())
+            .unwrap_or_default();
+        let name = name.map_or(typed, |n| n.trim().to_owned());
+        if name.is_empty() || !self.transcript_editable() {
+            return;
+        }
+        if let Some(problem) = Self::name_problem(&name) {
+            self.fix_note = Some((problem.into(), true));
+            return;
+        }
+        self.fix_note = Some(match self.rename_everywhere(label, &name) {
+            Ok(message) => {
+                self.identify_edits.remove(label);
+                (message, false)
+            }
+            Err(e) => (e, true),
+        });
+    }
+
+    /// Plays `start..end` seconds of the open meeting's recording, or stops it when that line
+    /// is already playing.
+    pub fn toggle_play(&mut self, key: &str, start: f64, end: f64) {
+        let again = self.playing.as_ref().is_some_and(|p| p.key == key);
+        self.stop_playing();
+        if again {
+            return;
+        }
+        let Page::Meeting(stem) = &self.page else { return };
+        let played = identify::read_clip(&self.paths.audio(stem), start, end).and_then(|(samples, rate, channels)| {
+            let frames = samples.len() / usize::from(channels.max(1));
+            let clip = rune::AudioClip::from_pcm_f32(rate, channels, samples).map_err(|e| e.to_string())?;
+            let player = rune::AudioClipPlayer::open(clip).map_err(|e| format!("Could not play audio: {e}"))?;
+            player.play();
+            Ok(Playing {
+                key: key.to_owned(),
+                player,
+                started: Instant::now(),
+                seconds: frames as f64 / f64::from(rate),
+            })
+        });
+        match played {
+            Ok(playing) => {
+                self.playing = Some(playing);
+                self.ensure_ticker();
+            }
+            Err(e) => self.fix_note = Some((e, true)),
+        }
+    }
+
+    pub fn stop_playing(&mut self) {
+        if let Some(p) = self.playing.take() {
+            p.player.stop();
+        }
+    }
+
+    /// Clears a line that finished playing; true while one plays.
+    fn tick_playing(&mut self) -> bool {
+        let Some(p) = &self.playing else { return false };
+        if p.started.elapsed().as_secs_f64() > p.seconds + 0.2 {
+            self.stop_playing();
+        }
+        true
     }
 
     pub fn cancel_rename(&mut self) {
@@ -566,7 +721,8 @@ impl State {
                     });
                     handle.update(move |s, _| {
                         if let Ok(notice) = &result {
-                            s.notices.insert(stem, notice.clone());
+                            s.notices.insert(stem.clone(), notice.clone());
+                            s.notify_notes_ready(&stem);
                         }
                         s.finished(result.map(drop));
                     });
@@ -578,6 +734,27 @@ impl State {
             Ok(_) => self.ensure_ticker(),
             Err(e) => self.finished(Err(format!("Could not start a worker thread: {e}"))),
         }
+    }
+
+    /// Tells the desktop a meeting's notes are ready, and how many speakers are left to identify.
+    fn notify_notes_ready(&self, stem: &str) {
+        let transcript = std::fs::read_to_string(self.paths.transcript(stem)).unwrap_or_default();
+        let names = corrections::load_names(&self.paths.speaker_names(stem));
+        let unnamed = identify::unnamed(&transcript, &names).len();
+        let when = parse_stem(stem).map_or_else(|| stem.to_owned(), |t| t.format("%-d %b, %H:%M").to_string());
+        let body = match unnamed {
+            0 => format!("The meeting of {when} is summarised."),
+            n if self.identify_skipped.contains(stem) => {
+                format!("The meeting of {when} is summarised ({n} speakers unnamed).")
+            }
+            1 => format!("1 speaker to identify in the meeting of {when}."),
+            n => format!("{n} speakers to identify in the meeting of {when}."),
+        };
+        rune_notify::post(
+            &rune_notify::Notification::new(stem, "Notes ready")
+                .body(body)
+                .info("stem", stem),
+        );
     }
 
     fn set_status(&mut self, status: &str) {
@@ -634,11 +811,39 @@ impl State {
     fn tick(&mut self) -> bool {
         let rec = self.tick_recording();
         let job = self.tick_job();
-        if !rec && !job {
+        let playing = self.tick_playing();
+        if !rec && !job && !playing {
             self.ticking.store(false, Ordering::Relaxed);
         }
-        rec || job
+        rec || job || playing
     }
+}
+
+/// A note with the speaker shown as `from` renamed to `to` throughout, and `attendees` set from
+/// the meeting's speaker names when the note has front matter.
+fn rename_in_note(note: &str, stem: &str, from: &str, to: &str, names: &SpeakerNames) -> String {
+    let Some((front, body)) = notes::split_front_matter(note) else {
+        return corrections::replace_name(note, from, to);
+    };
+    let attendees = attendees(names);
+    let fields = notes::Fields {
+        stem,
+        date: parse_stem(stem),
+        attendees: &attendees,
+    };
+    let front = notes::merge_front_matter(front, &fields);
+    format!("---\n{front}---\n{}", corrections::replace_name(body, from, to))
+}
+
+/// The people at a meeting: the names given to its speakers, each once.
+fn attendees(names: &SpeakerNames) -> Vec<String> {
+    let mut list: Vec<String> = Vec::new();
+    for name in names.values() {
+        if !list.contains(name) {
+            list.push(name.clone());
+        }
+    }
+    list
 }
 
 fn write_instructions(path: &Path, text: &str) {
@@ -703,13 +908,7 @@ fn summarize(
 /// filled in; its previous version goes to the vault's trash, as does a note in the old format.
 fn save_notes(paths: &Paths, stem: &str, answer: &str) -> Result<String, String> {
     let (title, body) = notes::split_title(answer);
-    let names = corrections::load_names(&paths.speaker_names(stem));
-    let mut attendees: Vec<String> = Vec::new();
-    for name in names.values() {
-        if !attendees.contains(name) {
-            attendees.push(name.clone());
-        }
-    }
+    let attendees = attendees(&corrections::load_names(&paths.speaker_names(stem)));
     let fields = notes::Fields {
         stem,
         date: parse_stem(stem),
@@ -910,6 +1109,64 @@ mod tests {
             std::fs::read_dir(&paths.notes_dir).unwrap().count(),
             0,
             "no stray drafts"
+        );
+        std::fs::remove_dir_all(vault).unwrap();
+    }
+
+    #[test]
+    fn naming_a_speaker_updates_transcript_and_notes_without_summarising() {
+        let vault = std::env::temp_dir().join(format!("notulist-name-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&vault);
+        std::fs::create_dir_all(vault.join(".obsidian")).unwrap();
+        let paths = Paths::new(vault.join("project"), vault.join("Inbox"));
+        let stem = "meeting_2026-12-17_09-58-21";
+        std::fs::create_dir_all(paths.transcript_dir()).unwrap();
+        std::fs::write(
+            paths.transcript(stem),
+            "SPEAKER_00: Hallo.\nSPEAKER_01: Dag.\nSPEAKER_02: Ik ook.\n",
+        )
+        .unwrap();
+        save_notes(
+            &paths,
+            stem,
+            "Title: Kick-off\n## Actions\n- [ ] SPEAKER_01 sends the plan to SPEAKER_00.",
+        )
+        .unwrap();
+        let note = paths.notes_dir.join("2026-12-17 Kick-off.md");
+
+        let mut s = State::new(paths.clone(), None);
+        s.rescan();
+        s.open(stem);
+        assert!(s.identify_wanted());
+        assert_eq!(s.unnamed_speakers(), ["SPEAKER_00", "SPEAKER_01", "SPEAKER_02"]);
+        s.identify_edits.insert("SPEAKER_01".into(), TextEdit::new(" Ann "));
+        s.name_speaker("SPEAKER_01", None);
+        s.name_speaker("SPEAKER_00", Some("Marco"));
+        // Two labels for one person: the same name merges them.
+        s.name_speaker("SPEAKER_02", Some("Marco"));
+        assert!(!s.identify_wanted(), "everyone has a name");
+
+        let text = std::fs::read_to_string(&note).unwrap();
+        assert!(text.contains("attendees:\n  - Marco\n  - Ann\n"), "{text}");
+        assert!(text.contains("- [ ] Ann sends the plan to Marco."), "{text}");
+        assert_eq!(
+            std::fs::read_to_string(paths.transcript(stem)).unwrap(),
+            "Marco: Hallo.\nAnn: Dag.\nMarco: Ik ook.\n"
+        );
+        assert_eq!(s.known_names, ["Ann", "Marco"]);
+        assert!(
+            !vault.join(".trash").exists(),
+            "naming is not a new version of the notes"
+        );
+
+        let mut other = State::new(paths.clone(), None);
+        std::fs::write(paths.transcript("meeting_b"), "SPEAKER_00: x\n").unwrap();
+        other.open("meeting_b");
+        other.set_identify_skipped(true);
+        assert!(!other.identify_wanted());
+        assert!(
+            State::new(paths, None).identify_skipped.contains("meeting_b"),
+            "skipping is remembered"
         );
         std::fs::remove_dir_all(vault).unwrap();
     }
