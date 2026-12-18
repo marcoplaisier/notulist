@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Notulist - AI-powered meeting note taker.
 
-Main CLI interface for recording, transcribing, and summarizing meetings.
+Transcribes a meeting recording. The desktop app (app/) records and summarises, and runs this
+command for transcription: Cohere Transcribe or Whisper, speaker identification and glossary
+corrections.
 """
 
 import os
@@ -61,47 +63,8 @@ import argparse
 
 from dotenv import load_dotenv
 
-from recorder import AudioRecorder, generate_filename, wav_is_silent
-from summarizer import DEFAULT_MODEL, THINK_LEVELS, Summarizer
+from silence import wav_is_silent
 from transcriber import Transcriber
-
-
-def cmd_record(args):
-    """Handle record command."""
-    recorder = AudioRecorder(sample_rate=args.sample_rate)
-
-    # List devices if requested
-    if args.list_devices:
-        print("Available audio input devices:")
-        for device in recorder.list_devices():
-            print(f"  [{device['index']}] {device['name']} ({device['channels']} channels)")
-        return
-
-    # Determine device
-    device_index = None
-    if args.device and args.device != "default":
-        try:
-            device_index = int(args.device)
-        except ValueError:
-            # Search by name
-            devices = recorder.list_devices()
-            for device in devices:
-                if args.device.lower() in device["name"].lower():
-                    device_index = device["index"]
-                    break
-            if device_index is None:
-                print(f"Error: Device '{args.device}' not found")
-                print("Use --list-devices to see available devices")
-                sys.exit(1)
-
-    # Generate output path
-    output_dir = Path(__file__).parent.parent / "audio-files"
-    output_dir.mkdir(exist_ok=True)
-    filename = generate_filename() + ".wav"
-    output_path = output_dir / filename
-
-    # Record
-    recorder.record(output_path, device_index=device_index)
 
 
 def cmd_transcribe(args):
@@ -161,37 +124,6 @@ def cmd_transcribe(args):
         sys.exit(1)
 
 
-def cmd_summarize(args):
-    """Handle summarize command."""
-    transcript_path = Path(args.transcript_file)
-
-    if not transcript_path.exists():
-        print(f"Error: Transcript file not found: {transcript_path}")
-        sys.exit(1)
-
-    # Determine prompt path
-    prompt_path = None
-    if args.prompt:
-        prompt_path = Path(args.prompt)
-        if not prompt_path.exists():
-            print(f"Error: Prompt file not found: {prompt_path}")
-            sys.exit(1)
-
-    # Create summarizer
-    try:
-        summarizer = Summarizer(model=args.model, think=args.think)
-    except ValueError as e:
-        print(f"Error: {e}")
-        sys.exit(1)
-
-    # Summarize
-    try:
-        summarizer.summarize(transcript_path, prompt_path=prompt_path)
-    except Exception as e:
-        print(f"Error during summarization: {e}")
-        sys.exit(1)
-
-
 def main():
     """Main entry point."""
     # Load environment variables from .env file
@@ -204,28 +136,6 @@ def main():
     )
 
     subparsers = parser.add_subparsers(dest="command", help="Available commands")
-
-    # Record command
-    record_parser = subparsers.add_parser(
-        "record",
-        help="Record audio from microphone",
-    )
-    record_parser.add_argument(
-        "--device",
-        default="default",
-        help="Audio input device (index or name, 'default' for system default)",
-    )
-    record_parser.add_argument(
-        "--sample-rate",
-        type=int,
-        default=48000,
-        help="Audio sample rate in Hz (default: 48000)",
-    )
-    record_parser.add_argument(
-        "--list-devices",
-        action="store_true",
-        help="List available audio input devices",
-    )
 
     # Transcribe command
     transcribe_parser = subparsers.add_parser(
@@ -267,31 +177,6 @@ def main():
         help="Path to glossary file for corrections (optional)",
     )
 
-    # Summarize command
-    summarize_parser = subparsers.add_parser(
-        "summarize",
-        help="Summarize transcript with a local model (Ollama)",
-    )
-    summarize_parser.add_argument(
-        "transcript_file",
-        help="Path to transcript file",
-    )
-    summarize_parser.add_argument(
-        "--prompt",
-        help="Path to prompt file (uses default if not specified)",
-    )
-    summarize_parser.add_argument(
-        "--model",
-        default=DEFAULT_MODEL,
-        help="Ollama model to use (default: %(default)s)",
-    )
-    summarize_parser.add_argument(
-        "--think",
-        default="low",
-        choices=THINK_LEVELS,
-        help="How much the model reasons before answering (default: %(default)s)",
-    )
-
     # Parse arguments
     args = parser.parse_args()
 
@@ -300,12 +185,8 @@ def main():
         sys.exit(1)
 
     # Dispatch to command handler
-    if args.command == "record":
-        cmd_record(args)
-    elif args.command == "transcribe":
+    if args.command == "transcribe":
         cmd_transcribe(args)
-    elif args.command == "summarize":
-        cmd_summarize(args)
 
 
 if __name__ == "__main__":
