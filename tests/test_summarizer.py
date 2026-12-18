@@ -46,7 +46,7 @@ def test_context_fits_text_plus_answer():
 def test_notes_go_to_the_inbox_by_default(monkeypatch):
     monkeypatch.delenv("NOTULIST_NOTES_DIR", raising=False)
     monkeypatch.setenv("HOME", "/home/u")
-    assert notes_dir() == Path("/home/u/Notes/📥 Inbox")
+    assert notes_dir() == Path("/home/u/Notes/📥 Inbox/Notulist")
 
 
 def test_notes_dir_is_configurable(monkeypatch):
